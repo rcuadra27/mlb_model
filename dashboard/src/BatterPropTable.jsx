@@ -57,20 +57,20 @@ function parseBatterGameLine(line) {
 
 /** Shared palette — matches App.jsx design tokens */
 const COL = {
-  card: "#1F2937",
-  cardInner: "#172032",
-  border: "#374151",
-  model: "#F59E0B",
-  positive: "#16A34A",
-  negative: "#DC2626",
-  text: "#F9FAFB",
-  textMuted: "#6B7280",
+  card: "var(--color-bg-card)",
+  cardInner: "var(--hc-soft)",
+  border: "var(--color-bg-border)",
+  model: "var(--hc-amber)",
+  positive: "var(--color-positive)",
+  negative: "var(--color-negative)",
+  text: "var(--color-text-primary)",
+  textMuted: "var(--hc-muted)",
 };
 
-const FONT_MONO = "'JetBrains Mono', ui-monospace, monospace";
 
-const PROP_GRADE_HIT = "#4ADE80";
-const PROP_GRADE_MISS_TEXT = "#9CA3AF";
+
+const PROP_GRADE_HIT = "var(--color-positive)";
+const PROP_GRADE_MISS_TEXT = "var(--hc-muted)";
 const PROP_GRADE_MISS_DOT = "#5A6472";
 
 /** Players-tab source of truth: column order and labels */
@@ -184,18 +184,18 @@ function BatterPropGradeIndicator({ propKey, actuals, gameFinished }) {
         verticalAlign: "baseline",
       }}
     >
-      {hit ? "✓" : "·"}
+      {hit ? "✓" : "×"}
     </span>
   );
 }
 
 export function BatterPropGradeLegend() {
   return (
-    <div style={{ padding: "6px 16px", fontSize: 10, color: COL.textMuted, background: "#1F2937", borderBottom: `1px solid ${COL.border}` }}>
+    <div style={{ padding: "6px 16px", fontSize: 10, color: COL.textMuted, background: "var(--color-bg-card)", borderBottom: `1px solid ${COL.border}` }}>
       <span style={{ color: PROP_GRADE_HIT, fontWeight: 800 }}>✓</span>
       {" prop hit · "}
-      <span style={{ color: PROP_GRADE_MISS_DOT, fontWeight: 700 }}>·</span>
-      {" did not hit"}
+      <span style={{ color: PROP_GRADE_MISS_DOT, fontWeight: 700 }}>×</span>
+      {" did not hit · no marker means pending or unavailable"}
     </div>
   );
 }
@@ -254,8 +254,8 @@ const HEADER_CELL = {
   fontWeight: 800,
   letterSpacing: 0.6,
   textTransform: "uppercase",
-  color: "#4B5563",
-  background: "#1F2937",
+  color: "var(--hc-muted)",
+  background: "var(--color-bg-card)",
   whiteSpace: "nowrap",
 };
 
@@ -263,8 +263,10 @@ const HEADER_CELL = {
  * Single-team batter prop table — shared by Players tab and game details.
  */
 export function BatterPropTable({
+  Logo,
   title,
   subtitle,
+  opponent,
   batters,
   theme,
   expandedId,
@@ -276,7 +278,11 @@ export function BatterPropTable({
 }) {
   const th = theme || { primary: COL.model, soft: COL.cardInner };
   const [hoverId, setHoverId] = useState(null);
-  const colSpan = 2 + BATTER_PROP_TABLE_COLUMNS.length;
+  const confirmedLineup = batters.length>=9 && batters.every(isLineupConfirmed);
+  const narrow=useIsMobile(600);
+  const [extra,setExtra]=useState(false);
+  const columns=narrow?BATTER_PROP_TABLE_COLUMNS.slice(extra?3:0,extra?6:3):BATTER_PROP_TABLE_COLUMNS;
+  const colSpan = 2 + columns.length;
 
   return (
     <div
@@ -291,20 +297,27 @@ export function BatterPropTable({
         boxShadow: "0 4px 16px rgba(15,23,42,0.07)",
       }}
     >
-      <div style={{ height: 2, background: th.primary }} />
-      <div style={{ padding: "14px 16px", background: "#1F2937", borderBottom: `1px solid ${COL.border}` }}>
+
+      <div className="pl-team">
+        {Logo && <Logo team={title} size={34}/>}<div>
         <div style={{ fontSize: 14, fontWeight: 900, color: COL.text }}>{title}</div>
         {subtitle && <div style={{ fontSize: 11, color: COL.textMuted, marginTop: 4 }}>{subtitle}</div>}
       </div>
-      {showBoxScore && <BatterPropGradeLegend />}
+        {confirmedLineup && <small>Lineup confirmed</small>}
+      </div>
+
+      {narrow&&<div role="group" aria-label={title+" batting projections"} className="bp-choose">
+        <button type="button" aria-pressed={!extra} onClick={()=>setExtra(false)}>Hit · 2+ H · HR</button>
+        <button type="button" aria-pressed={extra} onClick={()=>setExtra(true)}>K · BB · 2+ TB</button>
+      </div>}
       <div style={{ overflowX: "auto" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11, minWidth: 520 }}>
+        <table className={narrow?"bp-small":undefined} style={{ width: "100%", borderCollapse: "collapse", fontSize: 11, minWidth: narrow?0:520 }}>
           <thead>
             <tr style={{ borderBottom: `1px solid ${COL.border}` }}>
               <th style={{ ...HEADER_CELL, textAlign: "center" }}>#</th>
               <th style={{ ...HEADER_CELL, textAlign: "left" }}>Player</th>
-              {BATTER_PROP_TABLE_COLUMNS.map((c) => (
-                <th key={c.key} style={HEADER_CELL}>{c.label}</th>
+              {columns.map((c) => (
+                <th key={c.key} title={({p_hit:"At least one hit",p_2plus_hits:"Two or more hits",p_hr:"Home run",p_k:"Strikeout",p_walk:"Walk",p_2plus_bases:"Two or more total bases"})[c.key]} style={HEADER_CELL}>{c.label}</th>
               ))}
             </tr>
           </thead>
@@ -330,10 +343,10 @@ export function BatterPropTable({
               const hovered = hoverId === rowKey;
               const confirmed = isLineupConfirmed(b);
               const hand = b.batter_hand || b.bats || null;
-              const stripeBg = idx % 2 === 1 ? "#0D1420" : "transparent";
+              const stripeBg = idx % 2 === 1 ? "var(--hc-stripe)" : "transparent";
               const gameLine = showBoxScore && resolveGameLine ? resolveGameLine(b.batter_name) : null;
               const gameLineActuals = gameLine ? parseBatterGameLine(gameLine) : null;
-              const rowBg = expanded ? th.soft : (hovered ? "#141E2E" : stripeBg);
+              const rowBg = expanded ? th.soft : (hovered ? "var(--hc-hover)" : stripeBg);
               return (
                 <Fragment key={rowKey}>
                   <tr
@@ -353,7 +366,8 @@ export function BatterPropTable({
                     <td style={{ padding: "8px 6px", fontWeight: 800, color: COL.text, whiteSpace: "nowrap" }}>
                       <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
                         <div>
-                          {b.batter_name || "—"}
+                          <button type="button" className="pl-name" id={"pl-b-"+rowKey} aria-expanded={expanded}
+                            onClick={ev=>{ev.stopPropagation();onToggle?.(rowKey)}}>{b.batter_name || "—"}</button>
                           {hand && (
                             <span style={{ fontSize: 10, color: COL.textMuted, marginLeft: 4, fontWeight: 600 }}>
                               {hand}
@@ -364,20 +378,20 @@ export function BatterPropTable({
                               Projected
                             </span>
                           )}
-                          {confirmed && (
+                          {confirmed && !confirmedLineup && (
                             <span style={{ fontSize: 10, color: COL.positive, marginLeft: 6, fontWeight: 600, opacity: 0.85 }}>
                               Confirmed
                             </span>
                           )}
                         </div>
-                        {gameLine && (
-                          <div style={{ fontSize: 10, fontWeight: 700, color: COL.model, fontFamily: FONT_MONO, letterSpacing: "0.01em" }}>
-                            {gameLine}
+                        {showBoxScore && (
+                          <div style={{ fontSize: 12, fontWeight: 500, color: COL.textMuted, letterSpacing: "0.01em" }}>
+                            {gameLine || "Stats unavailable"}
                           </div>
                         )}
                       </div>
                     </td>
-                    {BATTER_PROP_TABLE_COLUMNS.map((c) => {
+                    {columns.map((c) => {
                       const pct = propPctNum(b[c.key]);
                       const colorFn = COLUMN_COLOR[c.key] || (() => COL.text);
                       const cellColor = showBoxScore
@@ -407,7 +421,7 @@ export function BatterPropTable({
                   {expanded && renderExpanded && (
                     <tr>
                       <td colSpan={colSpan} style={{ padding: "16px 18px", background: COL.cardInner, borderBottom: `1px solid ${COL.border}` }}>
-                        {renderExpanded(b, title)}
+                        {renderExpanded(b, title, opponent)}
                       </td>
                     </tr>
                   )}
@@ -423,6 +437,7 @@ export function BatterPropTable({
 
 /** Home + away batter prop tables — identical layout on Players tab and game details. */
 export function BatterPropLineupPair({
+  Logo,
   homeTeam,
   awayTeam,
   homeBatters,
@@ -440,7 +455,7 @@ export function BatterPropLineupPair({
   feedHomeBatters = null,
   feedAwayBatters = null,
 }) {
-  const isMobile = useIsMobile();
+  const isMobile = useIsMobile(1120);
   const resolveHome = findGameLine && feedHomeBatters
     ? (name) => findGameLine(feedHomeBatters, name)
     : null;
@@ -448,7 +463,8 @@ export function BatterPropLineupPair({
     ? (name) => findGameLine(feedAwayBatters, name)
     : null;
 
-  return (
+  return (<>
+    {showBoxScore && <BatterPropGradeLegend/>}
     <div
       style={{
         display: "flex",
@@ -457,21 +473,9 @@ export function BatterPropLineupPair({
         flexWrap: "wrap",
       }}
     >
-      <BatterPropTable
-        title={(homeTeam || "Home").toUpperCase()}
-        subtitle={awayPitcherName ? `Batting vs ${awayPitcherName}` : null}
-        batters={homeBatters}
-        theme={themeHome}
-        expandedId={expandedBatterId}
-        onToggle={onToggleBatter}
-        resolveGameLine={resolveHome}
-        showBoxScore={showBoxScore}
-        gameFinished={gameFinished}
-        renderExpanded={renderExpanded}
-      />
-      <BatterPropTable
-        title={(awayTeam || "Away").toUpperCase()}
-        subtitle={homePitcherName ? `Batting vs ${homePitcherName}` : null}
+      <BatterPropTable Logo={Logo}
+        title={awayTeam || "Away"}
+        opponent={homePitcherName} subtitle={homePitcherName ? `Batting vs ${homePitcherName}` : null}
         batters={awayBatters}
         theme={themeAway}
         expandedId={expandedBatterId}
@@ -481,6 +485,18 @@ export function BatterPropLineupPair({
         gameFinished={gameFinished}
         renderExpanded={renderExpanded}
       />
-    </div>
+      <BatterPropTable Logo={Logo}
+        title={homeTeam || "Home"}
+        opponent={awayPitcherName} subtitle={awayPitcherName ? `Batting vs ${awayPitcherName}` : null}
+        batters={homeBatters}
+        theme={themeHome}
+        expandedId={expandedBatterId}
+        onToggle={onToggleBatter}
+        resolveGameLine={resolveHome}
+        showBoxScore={showBoxScore}
+        gameFinished={gameFinished}
+        renderExpanded={renderExpanded}
+      />
+    </div></>
   );
 }

@@ -1,14 +1,14 @@
 :root {
-  --color-bg-primary: #111827;
-  --color-bg-card: #1F2937;
-  --color-bg-border: #374151;
-  --color-accent-primary: #F59E0B;
+  --color-bg-primary: #0B1120;
+  --color-bg-card: #111B2E;
+  --color-bg-border: #29364A;
+  --color-accent-primary: #F5A623;
   --color-accent-gold: #D97706;
-  --color-text-primary: #F9FAFB;
-  --color-text-secondary: #6B7280;
-  --color-positive: #16A34A;
-  --color-negative: #DC2626;
-  --color-blue: #3B82F6;
+  --color-text-primary: #F1F5F9;
+  --color-text-secondary: #93A5BD;
+  --color-positive: #34D399;
+  --color-negative: #FB7185;
+  --color-blue: #60A5FA;
 
   /* Legacy aliases used by App.css */
   --text: var(--color-text-secondary);

@@ -1,6 +1,15 @@
-import { useEffect, useState, useCallback, useMemo, useRef, Fragment } from "react";
+import About from "./About.jsx";
+import Performance from "./Performance.jsx";
+import {standingGroups,numberOrNull,matchingMoves} from "./leagueViews.mjs";
+import {trendGroups,trendMetrics,trendRows} from "./trendBoard.mjs";
+import {rankedPlayers,lineOutcome,starters,availableLines,playerMatches} from "./playerProps.mjs";
+import {markets, edgeRow, matchesEdge} from "./edgeBoard.mjs";
+import "./games.css";
+import { Masthead, SlateBar, Notice } from "./Shell.jsx";
+import { loadSlate, forecastWindow, pacificDay, priorGame, priorStarts, rankedEdges, shiftDay } from "./history.mjs";
+import { Component, useEffect, useState, useCallback, useMemo, useRef, Fragment } from "react";
 import {
-  BatterPropLineupPair,
+  BatterPropLineupPair, isLineupConfirmed,
   displayBattingOrder,
   filterBattersForDisplay,
   prepareGameBatterLineups,
@@ -30,15 +39,8 @@ function useIsMobile(breakpoint = 768) {
 }
 
 const MOBILE_HEADER_H = 56;
-const PAGE_HEADER_TOP_PADDING = 36;
-
-function pageShellStyle(maxWidth, { top = PAGE_HEADER_TOP_PADDING, bottom = 48, horizontal = 0 } = {}) {
-  const h = horizontal ? ` ${horizontal}px` : "";
-  return {
-    maxWidth,
-    margin: "0 auto",
-    padding: `${top}px${h} ${bottom}px${h}`,
-  };
+function pageShellStyle() {
+  return { width:"100%", minWidth:0 };
 }
 
 const NAV_TABS = [
@@ -48,68 +50,44 @@ const NAV_TABS = [
   { id: "trends", label: "Trends" },
   { id: "standings", label: "Standings" },
   { id: "transactions", label: "Transactions" },
-  { id: "accuracy", label: "Model performance" },
+  { id: "accuracy", label: "Performance" },
   { id: "about", label: "About" },
 ];
 
 let trendsCache = null;
 let trendsCacheDate = null;
-let trendsFetchPromise = null;
+
 
 function fetchTrendsData({ force = false, date = null } = {}) {
   const d = date || pacificTodayStr();
   if (!force && trendsCache && trendsCacheDate === d) {
     return Promise.resolve(trendsCache);
   }
-  if (trendsFetchPromise && !force) {
-    return trendsFetchPromise;
-  }
-  trendsFetchPromise = fetch(`${API}?view=trends&date=${encodeURIComponent(d)}`)
-    .then((r) => parseAccuracyResponse(r))
-    .then((data) => {
-      trendsCache = data;
-      trendsCacheDate = d;
-      trendsFetchPromise = null;
-      return data;
-    })
-    .catch((err) => {
-      trendsFetchPromise = null;
-      throw err;
-    });
-  return trendsFetchPromise;
+  const url = `${API}?view=trends&date=${encodeURIComponent(d)}`;
+  return loadSlate(url, force, () => fetch(url).then(parseAccuracyResponse), (data) => {
+    trendsCache = data;
+    trendsCacheDate = d;
+  });
 }
 
-function prefetchTrends() {
-  const today = pacificTodayStr();
-  if (trendsCache && trendsCacheDate === today) return;
-  fetchTrendsData().catch(() => {});
+function prefetchTrends(date) {
+  fetchTrendsData({date}).catch(() => {});
 }
 
 let edgesCache = null;
 let edgesCacheDate = null;
-let edgesFetchPromise = null;
+
 
 function fetchEdgesData(date, { force = false } = {}) {
   if (!date) return Promise.reject(new Error("date required"));
   if (!force && edgesCache && edgesCacheDate === date) {
     return Promise.resolve(edgesCache);
   }
-  if (edgesFetchPromise && !force && edgesCacheDate === date) {
-    return edgesFetchPromise;
-  }
-  edgesFetchPromise = fetch(`${API}?view=edges&date=${encodeURIComponent(date)}`)
-    .then((r) => parseAccuracyResponse(r))
-    .then((data) => {
-      edgesCache = data;
-      edgesCacheDate = date;
-      edgesFetchPromise = null;
-      return data;
-    })
-    .catch((err) => {
-      edgesFetchPromise = null;
-      throw err;
-    });
-  return edgesFetchPromise;
+  const url = `${API}?view=edges&date=${encodeURIComponent(date)}`;
+  return loadSlate(url, force, () => fetch(url).then(parseAccuracyResponse), (data) => {
+    edgesCache = data;
+    edgesCacheDate = date;
+  });
 }
 
 function prefetchEdges(date) {
@@ -120,29 +98,18 @@ function prefetchEdges(date) {
 
 let standingsCache = null;
 let standingsCacheDate = null;
-let standingsFetchPromise = null;
+
 
 function fetchStandingsData(date, { force = false } = {}) {
   const d = date || pacificTodayStr();
   if (!force && standingsCache && standingsCacheDate === d) {
     return Promise.resolve(standingsCache);
   }
-  if (standingsFetchPromise && !force && standingsCacheDate === d) {
-    return standingsFetchPromise;
-  }
-  standingsFetchPromise = fetch(`${API}?view=standings&date=${encodeURIComponent(d)}`)
-    .then((r) => parseAccuracyResponse(r))
-    .then((data) => {
-      standingsCache = data;
-      standingsCacheDate = d;
-      standingsFetchPromise = null;
-      return data;
-    })
-    .catch((err) => {
-      standingsFetchPromise = null;
-      throw err;
-    });
-  return standingsFetchPromise;
+  const url = `${API}?view=standings&date=${encodeURIComponent(d)}`;
+  return loadSlate(url, force, () => fetch(url).then(parseAccuracyResponse), (data) => {
+    standingsCache = data;
+    standingsCacheDate = d;
+  });
 }
 
 function prefetchStandings(date) {
@@ -152,7 +119,7 @@ function prefetchStandings(date) {
 }
 
 const transactionsCache = new Map();
-let transactionsFetchPromise = null;
+
 
 function fetchTransactionsData(date, days = 14, { force = false } = {}) {
   const d = date || pacificTodayStr();
@@ -161,21 +128,10 @@ function fetchTransactionsData(date, days = 14, { force = false } = {}) {
   if (!force && transactionsCache.has(key)) {
     return Promise.resolve(transactionsCache.get(key));
   }
-  if (transactionsFetchPromise && !force) {
-    return transactionsFetchPromise;
-  }
-  transactionsFetchPromise = fetch(`${API}?view=transactions&date=${encodeURIComponent(d)}&days=${safeDays}`)
-    .then((r) => parseAccuracyResponse(r))
-    .then((data) => {
-      transactionsCache.set(key, data);
-      transactionsFetchPromise = null;
-      return data;
-    })
-    .catch((err) => {
-      transactionsFetchPromise = null;
-      throw err;
-    });
-  return transactionsFetchPromise;
+  const url = `${API}?view=transactions&date=${encodeURIComponent(d)}&days=${safeDays}`;
+  return loadSlate(url, force, () => fetch(url).then(parseAccuracyResponse), (data) => {
+    transactionsCache.set(key, data);
+  });
 }
 
 function prefetchTransactions(date) {
@@ -185,28 +141,17 @@ function prefetchTransactions(date) {
 }
 
 const playersCache = new Map();
-let playersFetchPromise = null;
+
 
 function fetchPlayersData(date, { force = false } = {}) {
   const d = date || pacificTodayStr();
   if (!force && playersCache.has(d)) {
     return Promise.resolve(playersCache.get(d));
   }
-  if (playersFetchPromise && !force) {
-    return playersFetchPromise;
-  }
-  playersFetchPromise = fetch(`${API}?view=players&date=${encodeURIComponent(d)}`)
-    .then((r) => parseAccuracyResponse(r))
-    .then((data) => {
-      playersCache.set(d, data);
-      playersFetchPromise = null;
-      return data;
-    })
-    .catch((err) => {
-      playersFetchPromise = null;
-      throw err;
-    });
-  return playersFetchPromise;
+  const url = `${API}?view=players&date=${encodeURIComponent(d)}`;
+  return loadSlate(url, force, () => fetch(url).then(parseAccuracyResponse), (data) => {
+    playersCache.set(d, data);
+  });
 }
 
 function prefetchPlayers(date) {
@@ -226,44 +171,17 @@ const REFRESH_INTERVAL = 45000;
 /** Min |market O/U line − predicted total| to show Over/Under vs Pass (aligned with inference + grading). */
 const OU_LINE_GAP_THRESHOLD = 0.5;
 
-function addDaysToYmd(ymd, delta) {
-  const [y, m, d] = ymd.split("-").map((n) => parseInt(n, 10));
-  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return ymd;
-  const t = new Date(y, m - 1, d + delta);
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
-}
-
 function shortDateLabel(ymd) {
   const [Y, M, D] = ymd.split("-").map((n) => parseInt(n, 10));
   if (!Y) return ymd;
-  const dt = new Date(Y, (M || 1) - 1, D || 1);
+  const dt = new Date(Date.UTC(Y, (M || 1) - 1, D || 1, 12));
   return dt.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
-}
-
-function weekdayShort(ymd) {
-  const [Y, M, D] = ymd.split("-").map((n) => parseInt(n, 10));
-  if (!Y) return "";
-  return new Date(Y, (M || 1) - 1, D || 1).toLocaleDateString("en-US", { weekday: "short", timeZone: "America/Los_Angeles" }).toUpperCase();
-}
-
-/** Day number for date strip; includes month when crossing a month boundary. */
-function dayStripNumberLabel(ymd, prevYmd) {
-  const [y, m, d] = ymd.split("-").map((n) => parseInt(n, 10));
-  if (!y) return ymd;
-  if (prevYmd) {
-    const [, pm] = prevYmd.split("-").map((n) => parseInt(n, 10));
-    if (pm !== m) {
-      return new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
-    }
-  }
-  return String(d);
 }
 
 function formatSectionScheduleDate(ymd) {
   const [y, m, d] = ymd.split("-").map((n) => parseInt(n, 10));
   if (!y) return ymd;
-  return new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
+  return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
 }
 
 function getInitialDateFromUrl() {
@@ -289,32 +207,33 @@ const LIVESCORE_POLL = 30000;
 
 /** UI palette — The Hot Corner design tokens */
 const COL = {
-  bg: "#111827",
-  pageBorder: "#374151",
-  card: "#1F2937",
-  cardInner: "#172032",
-  border: "#374151",
-  model: "#F59E0B",
+  cardBg: "var(--color-bg-card)", borderSoft: "var(--color-bg-border)", textPrimary: "var(--color-text-primary)",
+  bg: "var(--color-bg-primary)",
+  pageBorder: "var(--color-bg-border)",
+  card: "var(--color-bg-card)",
+  cardInner: "var(--hc-soft)",
+  border: "var(--color-bg-border)",
+  model: "var(--hc-amber)",
   modelTint: "rgba(245,158,11,0.12)",
   accentGold: "#D97706",
-  market: "#3B82F6",
-  marketMuted: "#6B7280",
-  positive: "#16A34A",
-  negative: "#DC2626",
-  text: "#F9FAFB",
-  textSecondary: "#9CA3AF",
-  textMuted: "#6B7280",
-  controlBg: "#1F2937",
-  controlBorder: "#374151",
-  logoBg: "#374151",
+  market: "var(--color-blue)",
+  marketMuted: "var(--hc-muted)",
+  positive: "var(--color-positive)",
+  negative: "var(--color-negative)",
+  text: "var(--color-text-primary)",
+  textSecondary: "var(--hc-muted)",
+  textMuted: "var(--hc-muted)",
+  controlBg: "var(--color-bg-card)",
+  controlBorder: "var(--color-bg-border)",
+  logoBg: "var(--color-bg-border)",
 };
 const FONT_BODY = "'Inter', system-ui, sans-serif";
-const FONT_DISPLAY = "'Bebas Neue', sans-serif";
+const FONT_DISPLAY = FONT_BODY;
 const FONT_MONO = "'JetBrains Mono', ui-monospace, monospace";
 const GAMES_REC_STACK_WIDTH = 72;
 const GAMES_TIME_MIN_HEIGHT = 40;
-const PANEL_BG = "#0D1420";
-const PANEL_BORDER = "#1F2937";
+const PANEL_BG = "var(--hc-stripe)";
+const PANEL_BORDER = "var(--color-bg-card)";
 const CSS_TEXT = "var(--color-text-primary)";
 const CSS_CARD = "var(--color-bg-card)";
 const CSS_CARD_ALT = "var(--color-bg-primary)";
@@ -356,7 +275,7 @@ const TEAM_ABBR = {
   "Pittsburgh Pirates": "PIT", "San Diego Padres": "SD", "San Francisco Giants": "SF",
   "Seattle Mariners": "SEA", "St. Louis Cardinals": "STL", "Tampa Bay Rays": "TB",
   "Texas Rangers": "TEX", "Toronto Blue Jays": "TOR", "Washington Nationals": "WSH",
-  "Athletics": "OAK",
+  "Athletics": "ATH",
 };
 
 const TEAM_BADGE_COLORS = {
@@ -448,7 +367,7 @@ function teamSoftTint(primary) {
   const r = parseInt(hex.slice(0, 2), 16);
   const g = parseInt(hex.slice(2, 4), 16);
   const b = parseInt(hex.slice(4, 6), 16);
-  return `rgba(${r}, ${g}, ${b}, 0.22)`;
+  return `rgba(${r}, ${g}, ${b}, var(--hc-tint))`;
 }
 
 /** Primary / soft background for lineup cards & pred-run bars */
@@ -459,8 +378,8 @@ function getTeamTheme(fullTeamName) {
     primary,
     soft: teamSoftTint(primary),
     stroke,
-    onPrimary: CSS_TEXT,
-    accentText: hexLuminance(primary) < 0.45 ? COL.text : primary,
+    onPrimary: hexLuminance(primary) > 0.54 ? "#0B162B" : "#fff",
+    accentText: COL.text,
   });
   if (n.includes("astros")) return mk("#EB6E1F", "rgba(235,110,31,0.38)");
   if (n.includes("guardians")) return mk("#5B7DB1", "rgba(91,125,177,0.35)");
@@ -791,8 +710,8 @@ function getHomepageGameSection(g, liveMap) {
   const detailed = lr?.status ?? g.status ?? "";
   const abstract = lr?.abstractGameState ?? null;
   const coded = lr?.codedGameState ?? null;
-  const gameFinished = isMlbGameFinished(detailed, abstract, coded);
   const gamePostponed = isPostponedOrCancelled(detailed, abstract);
+  const gameFinished = !gamePostponed && isMlbGameFinished(detailed, abstract, coded);
   const gameLive = !gameFinished && !gamePostponed && (isLiveStatus(detailed) || isLiveStatus(g.status));
   if (gameFinished) return "completed";
   if (gameLive) return "live";
@@ -929,14 +848,14 @@ function Logo({ team, size = 44 }) {
     <div
       className="team-logo-chip"
       aria-label={team || "Team"}
-      style={{ width: size, height: size, fontSize: size * 0.28, fontWeight: 900, color: "#111827" }}
+      style={{ width: size, height: size, fontSize: size * 0.28, fontWeight: 900, color: "#0B1120" }}
     >
       {ini}
     </div>
   );
   return (
     <div className="team-logo-chip" style={{ width: size, height: size }} aria-label={team || "Team"}>
-      <img src={url} alt={team} onError={e => { e.target.style.display = "none"; }} />
+      <img src={url} alt={team} onError={e => { e.currentTarget.style.display = "none"; e.currentTarget.nextElementSibling.hidden=false; }} /><span hidden style={{color:"#111827", fontSize:Math.round(size*0.35), fontWeight:700}}>{teamAbbr(team)}</span>
     </div>
   );
 }
@@ -1090,7 +1009,7 @@ function TeamMetricsColumns({ r, teamIndex, gameLive, gameFinished, awayRunsLive
             fontVariantNumeric: "tabular-nums",
             lineHeight: 1.1,
             letterSpacing: "-0.02em",
-            color: th.primary,
+            color: COL.text,
             textAlign: "center",
             width: "100%",
           }}
@@ -1364,7 +1283,7 @@ function PitcherStarterCard({ spName, stats, theme, spStatus }) {
             <div style={{
               fontSize: compact ? 8 : 9,
               fontWeight: 800,
-              color: th.primary,
+              color: COL.text,
               letterSpacing: "0.06em",
               marginTop: 2,
             }}
@@ -1432,7 +1351,9 @@ function PitcherStarterCard({ spName, stats, theme, spStatus }) {
 function useLiveScores(dateStr) {
   const [map, setMap] = useState({});
 
+  const liveRequest = useRef(0);
   const load = useCallback(async () => {
+    const request = ++liveRequest.current;
     const url = `${MLB_SCHEDULE}?sportId=1&date=${dateStr}&gameTypes=R&hydrate=linescore`;
     try {
       const res = await fetch(url);
@@ -1484,7 +1405,7 @@ function useLiveScores(dateStr) {
           }
         }),
       );
-      setMap(out);
+      if (request === liveRequest.current) setMap(out);
     } catch {
       /* ignore */
     }
@@ -1496,10 +1417,10 @@ function useLiveScores(dateStr) {
 
   useEffect(() => {
     const id = setInterval(() => {
-      if (isGameHours()) load();
+      if (dateStr === pacificTodayStr() && isGameHours()) load();
     }, LIVESCORE_POLL);
     return () => clearInterval(id);
-  }, [load]);
+  }, [load, dateStr]);
 
   return map;
 }
@@ -1586,7 +1507,7 @@ function degreesToCompass(deg) {
 function useBallparkForecast(lat, lng, startUtc, hours = 4) {
   const [data, setData] = useState(null);
   useEffect(() => {
-    if (lat == null || lng == null) {
+    if (lat == null || lng == null || !pacificDay(startUtc) || pacificDay(startUtc) < pacificTodayStr()) {
       setData(null);
       return;
     }
@@ -1615,24 +1536,8 @@ function useBallparkForecast(lat, lng, startUtc, hours = 4) {
           windDeg: Number.isFinite(h.wind_direction_10m?.[i]) ? Math.round(h.wind_direction_10m[i]) : null,
         }));
 
-        let startIdx = 0;
-        if (startUtc) {
-          const startLocal = new Date(startUtc).toLocaleString("en-US", { timeZone: tz, hour12: false });
-          const [d, t] = startLocal.split(", ");
-          const [mo, da, yr] = d.split("/");
-          const [hh] = t.split(":");
-          const yyyy = yr.length === 2 ? `20${yr}` : yr;
-          const target = `${yyyy}-${String(mo).padStart(2, "0")}-${String(da).padStart(2, "0")}T${String(hh).padStart(2, "0")}:00`;
-          const idx = allRows.findIndex((r) => r.timeLocal.startsWith(target.slice(0, 13)));
-          if (idx >= 0) startIdx = idx;
-        } else {
-          const now = new Date().toISOString().slice(0, 13);
-          const idx = allRows.findIndex((r) => r.timeLocal.startsWith(now));
-          if (idx >= 0) startIdx = idx;
-        }
-
-        const rows = allRows.slice(startIdx, startIdx + hours);
-        setData({ timezone: tz, rows });
+        const rows = forecastWindow(allRows, startUtc, tz, hours);
+        setData(rows.length ? { timezone: tz, rows } : null);
       })
       .catch(() => {
         if (!cancelled) setData(null);
@@ -1669,7 +1574,7 @@ function prettifyBallparkDir(dir) {
     .replace(/RCF/gi, "Right Center");
 }
 
-function usePitcherLastStarts(personId, seasonYear, n = 3) {
+function usePitcherLastStarts(personId, seasonYear, cutoff, n = 3) {
   const [loading, setLoading] = useState(false);
   const [rows, setRows] = useState([]);
 
@@ -1691,8 +1596,7 @@ function usePitcherLastStarts(personId, seasonYear, n = 3) {
         if (!r.ok) throw new Error("gameLog");
         const j = await r.json();
         const splits = j.stats?.[0]?.splits || [];
-        const sorted = [...splits].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
-        const top = sorted.slice(0, n).map((s) => {
+        const top = priorStarts(splits, cutoff, n).map((s) => {
           const st = s.stat || {};
           return {
             date: s.date,
@@ -1724,7 +1628,7 @@ function usePitcherLastStarts(personId, seasonYear, n = 3) {
       ctrl.abort();
       clearTimeout(timer);
     };
-  }, [personId, seasonYear, n]);
+  }, [personId, seasonYear, cutoff, n]);
   return { loading, rows };
 }
 
@@ -1762,7 +1666,7 @@ function rankOrdinal(n) {
 }
 
 /** Division/league ranks + R/G and RA/G from MLB standings. */
-function useTeamStandingsForGame(awayName, homeName, seasonYear, enabled = true) {
+function useTeamStandingsForGame(awayName, homeName, seasonYear, cutoff, enabled = true) {
   const [data, setData] = useState(null);
   useEffect(() => {
     if (!enabled) {
@@ -1776,7 +1680,7 @@ function useTeamStandingsForGame(awayName, homeName, seasonYear, enabled = true)
       return;
     }
     let cancelled = false;
-    fetch(`https://statsapi.mlb.com/api/v1/standings?leagueId=103,104&season=${seasonYear}&group=division&hydrate=division`)
+    fetch(`https://statsapi.mlb.com/api/v1/standings?leagueId=103,104&season=${seasonYear}&group=division&hydrate=division&date=${shiftDay(cutoff,-1)}`)
       .then(r => r.json())
       .then((j) => {
         if (cancelled) return;
@@ -1798,17 +1702,17 @@ function useTeamStandingsForGame(awayName, homeName, seasonYear, enabled = true)
         if (!cancelled) setData(null);
       });
     return () => { cancelled = true; };
-  }, [awayName, homeName, seasonYear, enabled]);
+  }, [awayName, homeName, seasonYear, cutoff, enabled]);
   return data;
 }
 
 /** Fetch all MLB standings once and return a map keyed by team full name. */
-function useAllTeamStandings(seasonYear, enabled = true) {
+function useAllTeamStandings(seasonYear, cutoff, enabled = true) {
   const [map, setMap] = useState({});
   useEffect(() => {
     if (!enabled || !seasonYear) return;
     let cancelled = false;
-    fetch(`https://statsapi.mlb.com/api/v1/standings?leagueId=103,104&season=${seasonYear}&group=division&hydrate=division`)
+    fetch(`https://statsapi.mlb.com/api/v1/standings?leagueId=103,104&season=${seasonYear}&group=division&hydrate=division&date=${shiftDay(cutoff,-1)}`)
       .then(r => r.json())
       .then((j) => {
         if (cancelled) return;
@@ -1826,7 +1730,7 @@ function useAllTeamStandings(seasonYear, enabled = true) {
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [seasonYear, enabled]);
+  }, [seasonYear, cutoff, enabled]);
   return map;
 }
 
@@ -1852,7 +1756,7 @@ function resultForTeamInGame(game, teamId) {
 }
 
 /** Last ~10 final games for a team (MLB schedule). */
-function useTeamRecentForm(teamName, seasonYear, excludeGamePk) {
+function useTeamRecentForm(teamName, seasonYear, excludeGamePk, cutoff) {
   const [rows, setRows] = useState(null);
   const teamId = TEAM_IDS[teamName];
   useEffect(() => {
@@ -1861,11 +1765,9 @@ function useTeamRecentForm(teamName, seasonYear, excludeGamePk) {
       return;
     }
     let cancelled = false;
-    const end = new Date();
-    const start = new Date();
-    start.setDate(start.getDate() - 120);
-    const ds = (d) => d.toISOString().slice(0, 10);
-    fetch(`https://statsapi.mlb.com/api/v1/schedule?sportId=1&teamId=${teamId}&startDate=${ds(start)}&endDate=${ds(end)}`)
+    const end = shiftDay(cutoff, -1);
+    const start = shiftDay(cutoff, -120);
+    fetch(`https://statsapi.mlb.com/api/v1/schedule?sportId=1&teamId=${teamId}&startDate=${start}&endDate=${end}`)
       .then((r) => r.json())
       .then((j) => {
         if (cancelled) return;
@@ -1877,7 +1779,10 @@ function useTeamRecentForm(teamName, seasonYear, excludeGamePk) {
         });
         const ex = excludeGamePk != null ? String(excludeGamePk) : null;
         const out = [];
+        const seen = new Set();
         for (const g of games) {
+          if (!priorGame(g, cutoff) || seen.has(g.gamePk)) continue;
+          seen.add(g.gamePk);
           if (ex && String(g.gamePk) === ex) continue;
           const res = resultForTeamInGame(g, teamId);
           if (!res) continue;
@@ -1901,11 +1806,11 @@ function useTeamRecentForm(teamName, seasonYear, excludeGamePk) {
         if (!cancelled) setRows([]);
       });
     return () => { cancelled = true; };
-  }, [teamId, seasonYear, excludeGamePk]);
+  }, [teamId, seasonYear, excludeGamePk, cutoff]);
   return rows;
 }
 
-/** Model win probability may be 0–1 or already 0–100. */
+/** Pregame win probability may be 0–1 or already 0–100. */
 function winProbPercent(p) {
   if (p == null || p === "") return null;
   const x = Number(p);
@@ -1930,7 +1835,7 @@ function useMlbGameFeed(gamePk, enabled, poll = true) {
           const ls = d?.liveData?.linescore;
           const box = d?.liveData?.boxscore;
           const decisions = d?.liveData?.decisions;
-          setData(parseGameFeed(ls, box, decisions));
+          setData({gamePk,feed:parseGameFeed(ls, box, decisions)});
         })
         .catch(() => {});
     };
@@ -1939,7 +1844,7 @@ function useMlbGameFeed(gamePk, enabled, poll = true) {
     const id = setInterval(load, 30000);
     return () => { cancelled = true; clearInterval(id); };
   }, [gamePk, enabled, poll]);
-  return data;
+  return enabled && data?.gamePk===gamePk ? data?.feed : null;
 }
 
 /**
@@ -2036,8 +1941,8 @@ function StrikeZone({ pitches, zoneTop, zoneBottom, batSide }) {
   const zoneY2 = fy(zb);
 
   const pitchColor = (p) => {
-    if (p.isInPlay) return "#16A34A";
-    if (p.isStrike) return "#DC2626";
+    if (p.isInPlay) return "var(--color-positive)";
+    if (p.isStrike) return "var(--color-negative)";
     if (p.isBall) return COL.market;
     return "#64748B";
   };
@@ -2331,6 +2236,9 @@ function useGameEnrichment(gameIds, seasonYear, refreshKey = 0, slateDate = null
     if (!gameIds.length) return;
     let cancelled = false;
 
+    const range = slateDate && slateDate <= pacificTodayStr()
+      ? `type=[byDateRange],startDate=${seasonYear}-01-01,endDate=${shiftDay(slateDate,-1)},gameType=[R]`
+      : `type=[season],season=[${seasonYear}]`;
     async function fetchProbablePitchersByGame(dateStr) {
       if (!dateStr) return {};
       const url = `${MLB_SCHEDULE}?sportId=1&date=${dateStr}&gameTypes=R&hydrate=probablePitcher`;
@@ -2456,7 +2364,7 @@ function useGameEnrichment(gameIds, seasonYear, refreshKey = 0, slateDate = null
       const out = {};
       for (let i = 0; i < ids.length; i += 40) {
         const chunk = ids.slice(i, i + 40);
-        const url = `${MLB_PEOPLE}?personIds=${chunk.join(",")}&hydrate=stats(group=[hitting],type=[season],season=[${seasonYear}],sportId=1)`;
+        const url = `${MLB_PEOPLE}?personIds=${chunk.join(",")}&hydrate=stats(group=[hitting],${range},sportId=1)`;
         const r = await fetch(url);
         if (!r.ok) continue;
         const j = await r.json();
@@ -2475,7 +2383,7 @@ function useGameEnrichment(gameIds, seasonYear, refreshKey = 0, slateDate = null
     async function fetchPitcherLine(personIds) {
       const ids = [...new Set(personIds.filter(Boolean))];
       if (!ids.length) return {};
-      const url = `${MLB_PEOPLE}?personIds=${ids.join(",")}&hydrate=stats(group=[pitching],type=[season],season=[${seasonYear}],sportId=1)`;
+      const url = `${MLB_PEOPLE}?personIds=${ids.join(",")}&hydrate=stats(group=[pitching],${range},sportId=1)`;
       const r = await fetch(url);
       if (!r.ok) return {};
       const j = await r.json();
@@ -2484,14 +2392,21 @@ function useGameEnrichment(gameIds, seasonYear, refreshKey = 0, slateDate = null
         const pid = p.id;
         const splits = p.stats?.[0]?.splits || [];
         const st = splits[0]?.stat;
+        const hand = {L:"LHP",R:"RHP",S:"SHP"}[p.pitchHand?.code];
+        if (hand) out[pid]={hand};
         if (st) {
-          const ip = Number(st.inningsPitched) || 0;
+          // Baseball IP notation counts outs after the decimal.
+          const [whole,outs=0] = String(st.inningsPitched??0).split(".").map(Number);
+          const ip = whole + outs/3;
           const k = Number(st.strikeOuts) || 0;
           const k9 = ip > 0 ? ((k / ip) * 9).toFixed(1) : "—";
           out[pid] = {
-            era: st.era != null ? Number(st.era).toFixed(2) : "—",
-            whip: st.whip != null ? Number(st.whip).toFixed(2) : "—",
-            k9,
+            hand, era: displayNum(st.era,2),
+            whip: displayNum(st.whip,2),
+            k9: st.strikeOuts==null?null:k9,
+            bb9: ip>0 && st.baseOnBalls!=null ? displayNum(9*Number(st.baseOnBalls)/ip) : null,
+            innings: st.inningsPitched,
+            record: st.wins!=null && st.losses!=null ? st.wins+"–"+st.losses : null,
             gs: st.gamesStarted ?? st.gamesPlayed ?? "—",
             wins: st.wins != null ? Number(st.wins) : null,
             losses: st.losses != null ? Number(st.losses) : null,
@@ -2843,401 +2758,116 @@ function PitcherLastStartsTable({ loading, rows }) {
 }
 
 const DETAIL_NAV = [
-  { id: "pitching", label: "Pitching" },
-  { id: "lineup", label: "Lineup" },
-  { id: "props", label: "Player Props" },
-  { id: "last10", label: "Last 10" },
-  { id: "weather", label: "Weather" },
-  { id: "umpire", label: "Umpire" },
-  { id: "moneyline", label: "Money Line" },
-  { id: "runline", label: "Run Line" },
-  { id: "totals", label: "O/U Totals" },
+  ["overview","Overview"],["pitching","Pitching"],["lineup","Lineups"],
+  ["props","Player props"],["last10","Last 10"],["weather","Conditions"],["moneyline","Odds & totals"]
 ];
 
-function GameDetailHeader({
-  g,
-  liveRow,
-  venueLabel,
-  gameLive,
-  gameFinished,
-  gamePostponed,
-  hasLineupData,
-  lastUpdatedAt,
-  onBack,
-}) {
-  const abA = teamAbbr(g.away_team);
-  const abH = teamAbbr(g.home_team);
-  const arFinal = pickFinishedGameRuns(liveRow?.awayRuns, g.away_runs);
-  const hrFinal = pickFinishedGameRuns(liveRow?.homeRuns, g.home_runs);
-  const dateLong = formatGameDateLong(g.first_pitch_utc);
-  const timeEt = formatFirstPitchET(g.first_pitch_utc);
-  const metaLine = [dateLong, venueLabel].filter(Boolean).join(" · ");
-  const liveSituation = formatLiveSituation(liveRow);
-
-  let statusBadge = null;
-  let statusDetail = null;
-  if (gamePostponed) {
-    statusBadge = (
-      <span style={{
-        display: "inline-flex",
-        alignItems: "center",
-        fontSize: 10,
-        fontWeight: 900,
-        letterSpacing: "0.12em",
-        textTransform: "uppercase",
-        padding: "4px 12px",
-        borderRadius: 999,
-        background: "#F59E0B",
-        color: "#111827",
-      }}
-      >
-        Postponed
-      </span>
-    );
-  } else if (gameLive) {
-    statusBadge = <LiveBadge />;
-    statusDetail = liveSituation;
-  } else if (gameFinished) {
-    statusDetail = `${abA} ${arFinal ?? "—"} · ${abH} ${hrFinal ?? "—"} · Final`;
-  } else {
-    statusBadge = (
-      <span style={{
-        display: "inline-flex",
-        alignItems: "center",
-        fontSize: 10,
-        fontWeight: 900,
-        letterSpacing: "0.12em",
-        textTransform: "uppercase",
-        padding: "4px 12px",
-        borderRadius: 999,
-        background: "transparent",
-        color: COL.model,
-        border: `1.5px solid ${COL.model}`,
-      }}
-      >
-        Upcoming
-      </span>
-    );
-  }
-
-  const rightSub = gameFinished
-    ? null
-    : !gameLive && !hasLineupData
-      ? "Lineups pending"
-      : lastUpdatedAt
-        ? `Updated ${formatRelativeAgo(lastUpdatedAt)}`
-        : null;
-
-  return (
-    <div style={{
-      borderRadius: 14,
-      border: `1px solid ${COL.border}`,
-      background: COL.card,
-      boxShadow: "0 4px 18px rgba(0,0,0,0.22)",
-      overflow: "hidden",
-      marginBottom: 20,
-    }}
-    >
-      <div style={{ padding: "18px 20px 16px" }}>
-        <div style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "flex-start",
-          gap: 16,
-          flexWrap: "wrap",
-        }}
-        >
-          <div style={{ display: "flex", alignItems: "flex-start", gap: 12, minWidth: 0, flex: "1 1 240px" }}>
-            <button
-              type="button"
-              onClick={onBack}
-              style={{
-                marginTop: 4,
-                fontSize: 20,
-                fontWeight: 700,
-                color: COL.textSecondary,
-                background: "transparent",
-                border: "none",
-                padding: 0,
-                cursor: "pointer",
-                fontFamily: "inherit",
-                lineHeight: 1,
-                flexShrink: 0,
-              }}
-              aria-label="Back to schedule"
-            >
-              ←
-            </button>
-            <div style={{ minWidth: 0 }}>
-              <h2 style={{
-                fontSize: "clamp(22px, 4vw, 28px)",
-                fontWeight: 800,
-                color: COL.text,
-                margin: 0,
-                letterSpacing: "-0.02em",
-                lineHeight: 1.15,
-              }}
-              >
-                {formatMatchupAt(g.away_team, g.home_team)}
-              </h2>
-              {metaLine && (
-                <div style={{ fontSize: 13, color: COL.textSecondary, fontWeight: 500, marginTop: 6, lineHeight: 1.4 }}>
-                  {metaLine}
-                </div>
-              )}
-            </div>
-          </div>
-          <div style={{ textAlign: "right", flexShrink: 0 }}>
-            {timeEt && (
-              <div style={{ fontSize: 15, fontWeight: 700, color: COL.text, letterSpacing: "-0.01em" }}>
-                {timeEt}
-              </div>
-            )}
-            {gameFinished ? (
-              <div style={{ fontSize: 13, fontWeight: 800, color: COL.positive, marginTop: 4, fontVariantNumeric: "tabular-nums" }}>
-                {`${abA} ${arFinal ?? "—"} · ${abH} ${hrFinal ?? "—"} · Final`}
-              </div>
-            ) : rightSub ? (
-              <div style={{ fontSize: 12, color: COL.textMuted, marginTop: 4, fontWeight: 500 }}>
-                {rightSub}
-              </div>
-            ) : null}
-          </div>
+function MatchupOverview({row,feed,standings,venue,onBack,cutoff}) {
+  const {g,teams,status,state}=row;
+  const score=state==="live" || state==="completed";
+  const meta=[formatGameDateLong(g.first_pitch_utc),venue, state!=="upcoming" && formatFirstPitchET(g.first_pitch_utc)].filter(Boolean);
+  const colors = teams.map(t=>TEAM_BADGE_COLORS[t.name]);
+  const contrast = colors.every(Boolean) && Math.abs(hexLuminance(colors[0])-hexLuminance(colors[1]))>.32;
+  const team=t=>{
+    const s=standings?.[t.side];
+    return <div className="gm-club" style={{"--club":TEAM_BADGE_COLORS[t.name]}} data-won={row.actual!=null && t.score>row.actual/2}>
+      <Logo team={t.name} size={60}/>
+      <strong>{t.name}</strong>
+      <small>{[t.record,s?.divisionLabel].filter(Boolean).join(" · ")}</small>
+      {s && <small>{s.rg} R/G · {s.rag} RA/G</small>}
+    </div>;
+  };
+  return <section id="detail-section-overview">
+    <div className="gm-meta"><button onClick={onBack}>← All games</button><span>{meta.join(" · ")}</span></div>
+    <div className="hc-panel gm-hero">
+      <div className="gm-versus">
+        {team(teams[0])}
+        <div className="gm-center"><span data-state={state}>{status}</span>
+          <strong>{score ? <>{teams.map((t,i)=><Fragment key={t.side}>{i===1 && <span className="gm-dash">–</span>}<span className={row.actual!=null && t.score<teams[1-i].score?"gm-loser":""}>{t.score??"—"}</span></Fragment>)}</> : "at"}</strong>
+          {state==="upcoming" && [1,true,"true"].includes(g.lineup_pending) && <small>Lineup pending</small>}
         </div>
+        {team(teams[1])}
       </div>
-      {(statusBadge || (statusDetail && !gameFinished)) && (
-        <div style={{
-          padding: "12px 20px",
-          borderTop: `1px solid ${COL.border}`,
-          background: gameLive ? "rgba(220,38,38,0.06)" : COL.cardInner,
-          display: "flex",
-          alignItems: "center",
-          gap: 12,
-          flexWrap: "wrap",
-        }}
-        >
-          {statusBadge}
-          {statusDetail && !gameFinished && (
-            <span style={{
-              fontSize: 13,
-              fontWeight: 600,
-              color: COL.textSecondary,
-            }}
-            >
-              {statusDetail}
-            </span>
-          )}
-        </div>
-      )}
+      <div className="gm-prob">
+        <div><b>{pctText(teams[0].model)}</b>Pregame win probability<b>{pctText(teams[1].model)}</b></div>
+        {teams.every(t=>t.model!=null) && <div className="gm-bar">{teams.map(t=><i key={t.side} style={{flex:t.model,backgroundColor:contrast?TEAM_BADGE_COLORS[t.name]:undefined}}/>)}</div>}
+        <div><b>{displayNum(teams[0].runs,2)}</b>Projected runs<b>{displayNum(teams[1].runs,2)}</b></div>
+      </div>
+      {score && feed?.innings?.length>0 && <div className="gm-scroll">
+        <table aria-label="Inning scores"><thead><tr><th>Team</th>{feed.innings.map(i=><th key={i.num}>{i.num}</th>)}<th>R</th><th>H</th><th>E</th></tr></thead>
+          <tbody>{teams.map(t=><tr key={t.side}><th>{teamAbbr(t.name)}</th>
+            {feed.innings.map(i=><td key={i.num}>{i[t.side]??"–"}</td>)}
+            <td><b>{t.score??"—"}</b></td><td>{feed.rhe?.[t.side]?.h??"—"}</td><td>{feed.rhe?.[t.side]?.e??"—"}</td></tr>)}</tbody>
+        </table>
+      </div>}
+      {feed?.pitching && <div className="gm-decisions">{["win","loss","save"].map(k=>{
+        const p=feed.pitching[k];
+        return p && <span key={k}><b>{k}</b> {p.label} {p.era!=null && " · "+p.era+" ERA"}</span>;
+      })}</div>}
     </div>
-  );
+    <p className="gm-note">Pregame statistics through {new Date(shiftDay(cutoff,-1)+"T12:00:00Z").toLocaleDateString("en-US",{dateStyle:"long",timeZone:"UTC"})}
+      {snapshotDay(g) && <span> · Moneyline snapshot {
+      new Date(g.prediction_as_of).toLocaleString("en-US",{timeZone:"America/Los_Angeles",timeZoneName:"short"})}</span>}
+      {snapshotDay(g) && Date.parse(g.prediction_as_of)>=Date.parse(g.first_pitch_utc) && " · Recorded at or after scheduled first pitch"}</p>
+  </section>;
 }
 
-/** Final score, line score (R/H/E), pitching decisions — MLB feed/live. */
-function GameFinalScoreboardCard({
-  awayTeamName,
-  homeTeamName,
-  awayAbbr,
-  homeAbbr,
-  awayRuns,
-  homeRuns,
-  awayRec,
-  homeRec,
-  awayDiv,
-  homeDiv,
-  feed,
-  themeAway: themeAwayProp,
-  themeHome: themeHomeProp,
-  marginBottom: marginBottomProp = 24,
-}) {
-  const themeAway = themeAwayProp ?? getTeamTheme(awayTeamName);
-  const themeHome = themeHomeProp ?? getTeamTheme(homeTeamName);
-  const mb = marginBottomProp;
-  const loadingShell = (
-    <div style={{
-      border: `2px solid #0f172a`,
-      borderRadius: 14,
-      overflow: "hidden",
-      background: COL.card,
-      boxShadow: `0 4px 24px rgba(15,23,42,0.1), 0 0 0 1px ${themeAway.stroke}`,
-      marginBottom: mb,
-    }}
-    >
-      <div style={{
-        height: 5,
-        background: `linear-gradient(90deg, ${themeAway.primary} 0%, ${themeAway.primary} 50%, ${themeHome.primary} 50%, ${themeHome.primary} 100%)`,
-      }}
-      />
-      <div style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 12,
-        padding: "14px 18px",
-        flexWrap: "wrap",
-        background: `linear-gradient(135deg, ${themeAway.soft} 0%, ${CSS_CARD} 45%, ${CSS_CARD} 55%, ${themeHome.soft} 100%)`,
-      }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0, flex: 1 }}>
-          <Logo team={awayTeamName} size={48} />
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 11, fontWeight: 800, color: COL.text, textTransform: "uppercase", letterSpacing: "0.04em" }}>{awayAbbr}</div>
-            <div style={{ fontSize: 12, color: COL.textSecondary, fontWeight: 600 }}>{awayRec || "—"}</div>
-            {awayDiv && <div style={{ fontSize: 11, color: COL.textMuted, marginTop: 2 }}>{awayDiv}</div>}
-          </div>
-          <div style={{ fontSize: 34, fontWeight: 900, color: themeAway.primary, fontVariantNumeric: "tabular-nums", marginLeft: 8 }}>{awayRuns ?? "—"}</div>
-        </div>
-        <div style={{ fontSize: 13, fontWeight: 900, letterSpacing: "0.35em", color: COL.text }}>FINAL</div>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0, flex: 1, justifyContent: "flex-end" }}>
-          <div style={{ fontSize: 34, fontWeight: 900, color: themeHome.primary, fontVariantNumeric: "tabular-nums", marginRight: 8 }}>{homeRuns ?? "—"}</div>
-          <Logo team={homeTeamName} size={48} />
-          <div style={{ minWidth: 0, textAlign: "right" }}>
-            <div style={{ fontSize: 11, fontWeight: 800, color: COL.text, textTransform: "uppercase", letterSpacing: "0.04em" }}>{homeAbbr}</div>
-            <div style={{ fontSize: 12, color: COL.textSecondary, fontWeight: 600 }}>{homeRec || "—"}</div>
-            {homeDiv && <div style={{ fontSize: 11, color: COL.textMuted, marginTop: 2 }}>{homeDiv}</div>}
-          </div>
-        </div>
-      </div>
-      <div style={{ padding: "12px 18px 16px", borderTop: `1px solid ${COL.border}`, background: COL.cardInner }}>
-        <p style={{ margin: 0, fontSize: 13, color: COL.textMuted }}>Loading line score & pitching decisions…</p>
-      </div>
-    </div>
-  );
-  if (!feed) {
-    return loadingShell;
-  }
-  const { innings, rhe, pitching } = feed;
-  const maxInn = Math.max(9, innings.length || 0);
-  const innNums = Array.from({ length: maxInn }, (_, i) => i + 1);
+function Grade({value}) {
+  if (!value) return null;
+  return <b className="gm-grade" data-grade={value}>
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+      <path d={{hit:"M2 8l4 4 8-8",miss:"M4 4l8 8M4 12l8-8",push:"M3 6h10M3 10h10"}[value]}/>
+    </svg>{{hit:"Hit",miss:"Miss",push:"Push"}[value]}
+  </b>;
+}
 
-  return (
-    <div style={{
-      border: `2px solid #0f172a`,
-      borderRadius: 14,
-      overflow: "hidden",
-      background: COL.card,
-      boxShadow: `0 8px 28px rgba(15,23,42,0.12), 0 0 0 1px ${themeAway.stroke}`,
-      marginBottom: mb,
-    }}
-    >
-      <div style={{
-        height: 5,
-        background: `linear-gradient(90deg, ${themeAway.primary} 0%, ${themeAway.primary} 50%, ${themeHome.primary} 50%, ${themeHome.primary} 100%)`,
-      }}
-      />
-      <div style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 12,
-        padding: "16px 18px",
-        flexWrap: "wrap",
-        background: `linear-gradient(135deg, ${themeAway.soft} 0%, ${CSS_CARD} 45%, ${CSS_CARD} 55%, ${themeHome.soft} 100%)`,
-      }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0, flex: 1 }}>
-          <Logo team={awayTeamName} size={48} />
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 11, fontWeight: 800, color: COL.text, textTransform: "uppercase", letterSpacing: "0.04em" }}>{awayAbbr}</div>
-            <div style={{ fontSize: 12, color: COL.textSecondary, fontWeight: 600 }}>{awayRec || "—"}</div>
-            {awayDiv && <div style={{ fontSize: 11, color: COL.textMuted, marginTop: 2 }}>{awayDiv}</div>}
-          </div>
-          <div style={{ fontSize: 34, fontWeight: 900, color: themeAway.primary, fontVariantNumeric: "tabular-nums", marginLeft: 8 }}>{awayRuns ?? "—"}</div>
-        </div>
-        <div style={{ fontSize: 13, fontWeight: 900, letterSpacing: "0.35em", color: COL.text }}>FINAL</div>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0, flex: 1, justifyContent: "flex-end" }}>
-          <div style={{ fontSize: 34, fontWeight: 900, color: themeHome.primary, fontVariantNumeric: "tabular-nums", marginRight: 8 }}>{homeRuns ?? "—"}</div>
-          <Logo team={homeTeamName} size={48} />
-          <div style={{ minWidth: 0, textAlign: "right" }}>
-            <div style={{ fontSize: 11, fontWeight: 800, color: COL.text, textTransform: "uppercase", letterSpacing: "0.04em" }}>{homeAbbr}</div>
-            <div style={{ fontSize: 12, color: COL.textSecondary, fontWeight: 600 }}>{homeRec || "—"}</div>
-            {homeDiv && <div style={{ fontSize: 11, color: COL.textMuted, marginTop: 2 }}>{homeDiv}</div>}
-          </div>
-        </div>
-      </div>
-      <div style={{ borderTop: `1px solid ${COL.border}`, display: "flex", flexWrap: "wrap" }}>
-        <div style={{ flex: "1 1 280px", padding: "12px 14px", overflowX: "auto" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
-            <thead>
-              <tr style={{ color: COL.textMuted, fontSize: 10, fontWeight: 700 }}>
-                <th style={{ textAlign: "left", padding: "4px 6px" }} />
-                {innNums.map((n) => (
-                  <th key={n} style={{ padding: "4px 3px", minWidth: 22 }}>{n}</th>
-                ))}
-                <th style={{ padding: "4px 6px", fontWeight: 900, color: COL.text }}>R</th>
-                <th style={{ padding: "4px 6px" }}>H</th>
-                <th style={{ padding: "4px 6px" }}>E</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td style={{ fontWeight: 800, padding: "6px 6px 6px 0", whiteSpace: "nowrap" }}>{awayAbbr}</td>
-                {innNums.map((n) => {
-                  const inn = innings.find((x) => x.num === n);
-                  const v = inn ? inn.away : undefined;
-                  return (
-                    <td key={n} style={{ padding: "6px 3px", textAlign: "center" }}>{v != null ? v : ""}</td>
-                  );
-                })}
-                <td style={{ fontWeight: 900, padding: "6px 6px" }}>{rhe.away.r ?? "—"}</td>
-                <td style={{ padding: "6px 6px" }}>{rhe.away.h ?? "—"}</td>
-                <td style={{ padding: "6px 6px" }}>{rhe.away.e ?? "—"}</td>
-              </tr>
-              <tr style={{ borderTop: `1px solid ${COL.border}` }}>
-                <td style={{ fontWeight: 800, padding: "6px 6px 6px 0", whiteSpace: "nowrap" }}>{homeAbbr}</td>
-                {innNums.map((n) => {
-                  const inn = innings.find((x) => x.num === n);
-                  const raw = inn?.home;
-                  const cell = (raw === null || raw === undefined) ? "x" : raw;
-                  return (
-                    <td key={n} style={{ padding: "6px 3px", textAlign: "center" }}>{cell}</td>
-                  );
-                })}
-                <td style={{ fontWeight: 900, padding: "6px 6px" }}>{rhe.home.r ?? "—"}</td>
-                <td style={{ padding: "6px 6px" }}>{rhe.home.h ?? "—"}</td>
-                <td style={{ padding: "6px 6px" }}>{rhe.home.e ?? "—"}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div style={{ flex: "0 0 260px", borderLeft: `1px solid ${COL.border}`, padding: "14px 16px", background: COL.cardInner, minWidth: 200 }}>
-          {pitching?.win && (
-            <div style={{ fontSize: 12, marginBottom: 8, lineHeight: 1.45 }}>
-              <span style={{ fontWeight: 800, color: COL.text }}>W</span>
-              <span style={{ color: COL.textMuted, margin: "0 6px" }}> </span>
-              <span style={{ fontWeight: 800 }}>{pitching.win.label}</span>
-              <span style={{ color: COL.textSecondary }}>
-                {" "}{pitching.win.wins != null && pitching.win.losses != null ? `${pitching.win.wins}-${pitching.win.losses}` : ""}
-                {pitching.win.era != null ? ` | ${pitching.win.era} ERA` : ""}
-              </span>
-            </div>
-          )}
-          {pitching?.loss && (
-            <div style={{ fontSize: 12, marginBottom: 8, lineHeight: 1.45 }}>
-              <span style={{ fontWeight: 800, color: COL.text }}>L</span>
-              <span style={{ color: COL.textMuted, margin: "0 6px" }}> </span>
-              <span style={{ fontWeight: 800 }}>{pitching.loss.label}</span>
-              <span style={{ color: COL.textSecondary }}>
-                {" "}{pitching.loss.wins != null && pitching.loss.losses != null ? `${pitching.loss.wins}-${pitching.loss.losses}` : ""}
-                {pitching.loss.era != null ? ` | ${pitching.loss.era} ERA` : ""}
-              </span>
-            </div>
-          )}
-          {pitching?.save && (
-            <div style={{ fontSize: 12, lineHeight: 1.45 }}>
-              <span style={{ fontWeight: 800, color: COL.text }}>S</span>
-              <span style={{ color: COL.textMuted, margin: "0 6px" }}> </span>
-              <span style={{ fontWeight: 800 }}>{pitching.save.label}</span>
-              <span style={{ color: COL.textSecondary }}>
-                {" "}{pitching.save.saves != null ? `${pitching.save.saves}` : ""}
-                {pitching.save.era != null ? ` | ${pitching.save.era} ERA` : ""}
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
+function FinalReview({row,compact}) {
+  const [a,b]=row.teams;
+  const leader=key=>a[key]==null || b[key]==null ? "—" :
+    a[key]===b[key] ? (key==="score"?"Tie":"Even") : teamAbbr(a[key]>b[key]?a.name:b.name);
+  const Wrapper=compact?"details":"section";
+  return <Wrapper className="gm-review hc-panel">
+    {compact?<summary>Pregame vs. final · {displayNum(row.total,2)} vs. {row.actual} runs</summary>:<h3>Pregame vs. final</h3>}
+    <table><thead><tr><th>Metric</th><th>Pregame</th><th>Final</th></tr></thead>
+      <tbody>
+        {row.teams.map(t=><tr key={t.side}><th>{teamAbbr(t.name)} runs</th><td>{displayNum(t.runs,2)}</td><td>{t.score}</td></tr>)}
+        <tr><th>Total runs</th><td>{displayNum(row.total,2)}</td><td>{row.actual}</td></tr>
+        <tr><th>Winner</th><td>{leader("model")}</td><td>{leader("score")}</td></tr>
+        {row.signal && <tr><th>Totals signal</th><td>{row.signal} {displayNum(row.line)}</td><td><Grade value={row.outcome}/></td></tr>}
+      </tbody>
+    </table>
+  </Wrapper>;
+}
+
+function Comparison({row,metrics,head}) {
+  return <div className="hc-panel gm-compare"><table><thead><tr>
+    <th>{head(row.teams[0])}</th><th>Metric</th><th>{head(row.teams[1])}</th>
+  </tr></thead><tbody>{metrics.map(([label,fn,dir])=>{
+    const values=row.teams.map(fn);
+    const valid=dir && values.every(v=>gameNum(v)!=null);
+    const cell=i=><td data-best={valid && dir*values[i]>dir*values[1-i]}>
+      {values[i]??"—"}
+      {valid && <span aria-hidden="true" className="gm-meter"><i style={{backgroundColor:TEAM_BADGE_COLORS[row.teams[i].name],
+        width:100*(dir<0 ? 1/(1+Number(values[i])) : Number(values[i])) /
+          (dir<0 ? 1/(1+Math.min(...values)) : Math.max(...values,0.01))+"%"}}/></span>}
+    </td>;
+    return <tr key={label}>{cell(0)}<th>{label}</th>{cell(1)}</tr>;
+  })}</tbody></table></div>;
+}
+
+function MarketComparison({row}) {
+  const {g}=row;
+  const price=v=>gameNum(v)==null?"—":fmt(v);
+  return <>
+    <Comparison row={row} head={t=>teamAbbr(t.name)} metrics={[
+      ["Model win",t=>pctText(t.model)],["Market win",t=>pctText(t.market)],
+      ["Edge (pp)",t=>signedText(t.edge)],["Morning",t=>price(g["morning_"+t.side+"_price"])],
+      ["Closing",t=>price(g["closing_"+t.side+"_price"])]
+    ]}/>
+    <div className="gm-totals hc-panel">{["Total","Line","Gap","Signal","Actual","Outcome"].map(k=>
+      <div key={k}><small>{k==="Total"?"Projection":k==="Line"?"Morning line":k}</small>
+        <b data-grade={k==="Outcome"?row.outcome:undefined}>{boardCell(row,k,"Results")}</b></div>)}</div>
+  </>;
 }
 
 const BATTER_H = { fontSize: 9, fontWeight: 700, color: COL.textMuted, textTransform: "uppercase", padding: "6px 4px", textAlign: "center" };
@@ -3273,7 +2903,7 @@ function BattersBoxGrid({ awayAbbr, homeAbbr, awayRows, homeRows, themeAway, the
         border: `1px solid ${COL.border}`,
         background: COL.card,
         boxShadow: `0 4px 16px rgba(15,23,42,0.07), 0 0 0 1px ${th.stroke}`,
-        overflow: "hidden",
+        overflowY: "hidden",
       }}
       >
         <div style={{ height: 4, background: th.primary }} />
@@ -3378,7 +3008,7 @@ function BattersBoxGrid({ awayAbbr, homeAbbr, awayRows, homeRows, themeAway, the
                           marginLeft: 6,
                           fontSize: 9,
                           fontWeight: 800,
-                          color: th.primary,
+                          color: COL.text,
                           background: th.soft,
                           border: `1px solid ${th.stroke}`,
                           padding: "1px 5px",
@@ -3412,7 +3042,7 @@ function BattersBoxGrid({ awayAbbr, homeAbbr, awayRows, homeRows, themeAway, the
   };
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 20 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%,320px), 1fr))", gap: 20 }}>
       {renderTable(awayAbbr, awayTeamName, awayF, themeAway)}
       {renderTable(homeAbbr, homeTeamName, homeF, themeHome)}
     </div>
@@ -3427,8 +3057,8 @@ function formatShortGameDate(isoDate) {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-function TeamRecentFormColumn({ teamName, seasonYear, excludeGamePk, theme }) {
-  const rows = useTeamRecentForm(teamName, seasonYear, excludeGamePk);
+function TeamRecentFormColumn({ teamName, seasonYear, excludeGamePk, cutoff, theme }) {
+  const rows = useTeamRecentForm(teamName, seasonYear, excludeGamePk, cutoff);
   const th = theme ?? getTeamTheme(teamName);
 
   const wins = rows ? rows.filter((r) => r.result === "W").length : 0;
@@ -3619,7 +3249,7 @@ function SteamMoveCallout({ g, themeAway, themeHome }) {
         <span style={{
           fontSize: 9,
           fontWeight: 700,
-          color: "rgba(255,255,255,0.6)",
+          color: COL.textSecondary,
           letterSpacing: "0.08em",
         }}
         >MORNING → CLOSING</span>
@@ -3783,128 +3413,15 @@ function PregameMoneylineSummary({ g, themeAway, themeHome }) {
   );
 }
 
-function BreakdownDarkCard({ g, standings, awayRecStr, homeRecStr }) {
-  const isMobile = useIsMobile();
-  const pA = g.p_win_away != null ? Number(g.p_win_away) : null;
-  const pH = g.p_win_home != null ? Number(g.p_win_home) : null;
-  const sa = standings?.away;
-  const sh = standings?.home;
-  const aPct = winProbPercent(pA);
-  const hPct = winProbPercent(pH);
-  const sum = (aPct != null && hPct != null) ? Math.max(0.001, aPct + hPct) : 1;
-  const aW = aPct != null ? (aPct / sum) * 100 : 50;
-  const hW = hPct != null ? (hPct / sum) * 100 : 50;
-  const ar = g.away_runs_pred != null ? Number(g.away_runs_pred).toFixed(2) : "—";
-  const hr = g.home_runs_pred != null ? Number(g.home_runs_pred).toFixed(2) : "—";
-  const awayShort = g.away_team?.split(" ").pop() || "Away";
-  const homeShort = g.home_team?.split(" ").pop() || "Home";
+function historyDay(g) {
+  const day = g.game_date || pacificDay(g.first_pitch_utc) || pacificTodayStr();
+  const snapshot = snapshotDay(g);
+  return snapshot && snapshot < day ? snapshot : day;
+}
 
-  const statSide = (s, alignRight) => {
-    const row = (label, val) => (
-      <div
-        key={label}
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          gap: 12,
-          fontSize: 12,
-          marginBottom: 8,
-          color: "rgba(255,255,255,0.9)",
-        }}
-      >
-        <span style={{ color: "rgba(255,255,255,0.5)" }}>{label}</span>
-        <span style={{ fontVariantNumeric: "tabular-nums", fontWeight: 700, textAlign: alignRight ? "right" : "left" }}>{val ?? "—"}</span>
-      </div>
-    );
-    return (
-      <>
-        {row("R/G", s?.rg ?? null)}
-        {row("RA/G", s?.rag ?? null)}
-      </>
-    );
-  };
-
-  return (
-    <div style={{
-      borderRadius: 14,
-      overflow: "hidden",
-      border: `1px solid ${PANEL_BORDER}`,
-      background: PANEL_BG,
-    }}
-    >
-      <div style={{
-        display: "grid",
-        gridTemplateColumns: isMobile ? "1fr" : "1fr minmax(200px, 240px) 1fr",
-        minHeight: isMobile ? undefined : 220,
-      }}
-      >
-        <div style={{
-          padding: "18px 16px",
-          borderRight: isMobile ? "none" : `1px solid ${PANEL_BORDER}`,
-          borderBottom: isMobile ? `1px solid ${PANEL_BORDER}` : "none",
-        }}
-        >
-          {isMobile ? (
-            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4, minWidth: 0 }}>
-              <Logo team={g.away_team} size={24} />
-              <div style={{ fontSize: 14, fontWeight: 800, color: CSS_TEXT, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{g.away_team}</div>
-            </div>
-          ) : (
-            <div style={{ fontSize: 14, fontWeight: 800, color: CSS_TEXT, marginBottom: 4 }}>{g.away_team}</div>
-          )}
-          <div style={{ fontSize: 12, color: "rgba(255,255,255,0.5)", marginBottom: 14, paddingLeft: isMobile ? 34 : 0 }}>{awayRecStr ? `(${awayRecStr})` : ""}</div>
-          {statSide(sa, false)}
-        </div>
-        <div style={{ padding: "16px 12px", display: "flex", flexDirection: "column", justifyContent: "center", gap: 14, borderBottom: isMobile ? `1px solid ${PANEL_BORDER}` : "none" }}>
-          <div>
-            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6, fontSize: 11, fontWeight: 800 }}>
-              <span style={{ color: "#DC2626" }}>{aPct != null ? `${aPct.toFixed(1)}%` : "—"}</span>
-              <span style={{ color: "#22C55E" }}>{hPct != null ? `${hPct.toFixed(1)}%` : "—"}</span>
-            </div>
-            <div style={{ display: "flex", height: 12, borderRadius: 6, overflow: "hidden", background: PANEL_BORDER }}>
-              <div style={{ width: `${aW}%`, background: "#DC2626" }} />
-              <div style={{ width: `${hW}%`, background: "#22C55E" }} />
-            </div>
-            <div style={{ display: "flex", justifyContent: "space-between", marginTop: 8, fontSize: 11, fontWeight: 700 }}>
-              <span style={{ color: "#DC2626" }}>{awayShort} win</span>
-              <span style={{ color: "#22C55E" }}>{homeShort} win</span>
-            </div>
-          </div>
-          <div
-            style={{
-              background: PANEL_BG,
-              border: `1px solid ${PANEL_BORDER}`,
-              borderRadius: 8,
-              padding: "10px 12px",
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-            }}
-          >
-            <div style={{ flex: 1, textAlign: "center", color: CSS_TEXT, fontWeight: 800, fontSize: 15, fontVariantNumeric: "tabular-nums", fontFamily: FONT_MONO }}>{ar}</div>
-            <div style={{ fontSize: 10, fontWeight: 800, color: COL.textMuted, letterSpacing: "0.12em", textAlign: "center", flex: 1.2, whiteSpace: "nowrap" }}>PROJECTED RUNS</div>
-            <div style={{ flex: 1, textAlign: "center", color: CSS_TEXT, fontWeight: 800, fontSize: 15, fontVariantNumeric: "tabular-nums", fontFamily: FONT_MONO }}>{hr}</div>
-          </div>
-        </div>
-        <div style={{
-          padding: "18px 16px",
-          borderLeft: isMobile ? "none" : `1px solid ${PANEL_BORDER}`,
-        }}
-        >
-          {isMobile ? (
-            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4, minWidth: 0 }}>
-              <Logo team={g.home_team} size={24} />
-              <div style={{ fontSize: 14, fontWeight: 800, color: CSS_TEXT, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{g.home_team}</div>
-            </div>
-          ) : (
-            <div style={{ fontSize: 14, fontWeight: 800, color: CSS_TEXT, marginBottom: 4, textAlign: "right" }}>{g.home_team}</div>
-          )}
-          <div style={{ fontSize: 12, color: "rgba(255,255,255,0.5)", marginBottom: 14, textAlign: isMobile ? "left" : "right", paddingLeft: isMobile ? 34 : 0 }}>{homeRecStr ? `(${homeRecStr})` : ""}</div>
-          {statSide(sh, true)}
-        </div>
-      </div>
-    </div>
-  );
+function snapshotDay(g) {
+  const stamp = g.prediction_as_of;
+  return /(?:Z|[+-]\d{2}:?\d{2})$/.test(stamp) ? pacificDay(stamp) : null;
 }
 
 function GameDetailPage({
@@ -3923,38 +3440,32 @@ function GameDetailPage({
   propsLoading,
 }) {
   const isMobile = useIsMobile();
-  const [activeNav, setActiveNav] = useState("pitching");
+  const [activeNav, setActiveNav] = useState("overview");
+  const sectionNav = useRef(null);
+  useEffect(()=>{
+    const bar=sectionNav.current;
+    const item=bar?.querySelector("[aria-current]");
+    if (!item) return;
+    const left=item.getBoundingClientRect().left-bar.getBoundingClientRect().left;
+    if (left<0 || left+item.offsetWidth>bar.clientWidth) bar.scrollLeft+=left-12;
+  },[activeNav]);
   const [expandedBatterId, setExpandedBatterId] = useState(null);
-  const feed = useMlbGameFeed(g.game_id, gameLive || gameFinished);
+  const feed = useMlbGameFeed(g.game_id, gameLive || gameFinished, gameLive);
   const weather = useGameWeather(g.game_id);
   const weatherForecast = useBallparkForecast(weather?.lat, weather?.lng, weather?.startUtc ?? g.first_pitch_utc, 4);
-  // Only fetch live per-book odds before first pitch; once live/final, the API returns in-game lines.
-  const { books: bookRows, quotaExhausted: oddsQuotaExhausted } = useAllBookMoneylines(g.away_team, g.home_team, !gameLive && !gameFinished);
-  const { books: runlineRows, quotaExhausted: rlQuotaExhausted } = useAllBookRunlines(g.away_team, g.home_team, !gameLive && !gameFinished);
-  const { books: totalsRows, quotaExhausted: totalsQuotaExhausted } = useAllBookTotals(g.away_team, g.home_team, !gameLive && !gameFinished);
-  const awayStarts = usePitcherLastStarts(enrich?.away?.spId, seasonYear);
-  const homeStarts = usePitcherLastStarts(enrich?.home?.spId, seasonYear);
-  const standings = useTeamStandingsForGame(g.away_team, g.home_team, seasonYear);
+  const cutoff = historyDay(g);
+  const awayStarts = usePitcherLastStarts(enrich?.away?.spId, seasonYear, cutoff);
+  const homeStarts = usePitcherLastStarts(enrich?.home?.spId, seasonYear, cutoff);
+  const standings = useTeamStandingsForGame(g.away_team, g.home_team, seasonYear, cutoff);
   const themeAway = getTeamTheme(g.away_team);
   const themeHome = getTeamTheme(g.home_team);
   const showScorecardBatting = shouldShowGameBattingLine(mlbStatus);
   const e = enrich;
   const hasLineupData = !!(e && (e.away?.lineup?.some(s => s.entries?.length > 0) || e.home?.lineup?.some(s => s.entries?.length > 0)));
   const venueLabel = liveRow?.venueName || e?.venueName || null;
-  const arFinal = pickFinishedGameRuns(liveRow?.awayRuns, g.away_runs);
-  const hrFinal = pickFinishedGameRuns(liveRow?.homeRuns, g.home_runs);
-  const clientOddsDisabled = true;
-  const oddsKeyMissing = true;
-  const safeBookRows = Array.isArray(bookRows) ? bookRows : [];
-  const safeRunlineRows = Array.isArray(runlineRows) ? runlineRows : [];
-  const safeTotalsRows = Array.isArray(totalsRows) ? totalsRows : [];
+  const row=gameView(g,gameLive ? {...liveRow,awayRuns:liveRow?.awayRuns??feed?.rhe?.away?.r,homeRuns:liveRow?.homeRuns??feed?.rhe?.home?.r} : liveRow,{[g.away_team]:standings?.away,[g.home_team]:standings?.home},e);
   const abA = teamAbbr(g.away_team);
   const abH = teamAbbr(g.home_team);
-  const awayRecStr = liveRow?.awayRecord ?? null;
-  const homeRecStr = liveRow?.homeRecord ?? null;
-  const awayDiv = standings?.away?.divisionLabel ?? null;
-  const homeDiv = standings?.home?.divisionLabel ?? null;
-
   const { home: homeBatters, away: awayBatters, all: gameBatters } = useMemo(
     () => prepareGameBatterLineups(propsBatters, g.game_id),
     [propsBatters, g.game_id],
@@ -3978,7 +3489,7 @@ function GameDetailPage({
   const scrollToSection = (id) => {
     setActiveNav(id);
     const el = document.getElementById(`detail-section-${id}`);
-    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (el) el.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   };
 
   const placeholder = (msg) => (
@@ -3993,211 +3504,48 @@ function GameDetailPage({
     }}>{msg}</div>
   );
 
-  const sectionStyle = { scrollMarginTop: isMobile ? MOBILE_HEADER_H + 56 : 72, marginBottom: 32 };
-  const sectionTitle = (text) => (
-    <div style={{
-      display: "flex",
-      alignItems: "center",
-      gap: 10,
-      marginBottom: 14,
-      marginTop: 4,
-    }}>
-      <div style={{ width: 5, height: 26, borderRadius: 3, background: COL.model, flexShrink: 0 }} />
-      <span style={{
-        fontSize: 18,
-        fontWeight: 800,
-        color: COL.textPrimary,
-        letterSpacing: "0.06em",
-        textTransform: "uppercase",
-      }}>{text}</span>
-      <div style={{ flex: 1, height: 1, background: COL.border }} />
-    </div>
-  );
-
+  const sectionStyle = { marginBottom: 32 };
+  const sectionTitle = text => <h2>{text}</h2>;
+  useEffect(()=>{
+    const update=()=>{
+      const sections=DETAIL_NAV.filter(([id])=>document.getElementById("detail-section-"+id)?.getBoundingClientRect().top<=144);
+      setActiveNav(window.scrollY+window.innerHeight>=document.documentElement.scrollHeight-2 ? "moneyline" : sections.at(-1)?.[0]??"overview");
+    };
+    update();
+    window.addEventListener("scroll",update,{passive:true});
+    return ()=>window.removeEventListener("scroll",update);
+  },[]);
   return (
-    <div style={{ maxWidth: 1120, margin: "0 auto", padding: isMobile ? "0 0 48px" : "0 12px 48px" }}>
-      <GameDetailHeader
-        g={g}
-        liveRow={liveRow}
-        venueLabel={venueLabel}
-        gameLive={gameLive}
-        gameFinished={gameFinished}
-        gamePostponed={gamePostponed}
-        hasLineupData={hasLineupData}
-        lastUpdatedAt={lastUpdatedAt}
-        onBack={onBack}
-      />
-
-      <div style={{ display: "flex", gap: 0, alignItems: "stretch", flexDirection: isMobile ? "column" : "row", flexWrap: isMobile ? "nowrap" : "wrap" }}>
-        <nav
-          aria-label="Game sections"
-          style={isMobile ? {
-            position: "sticky",
-            top: MOBILE_HEADER_H,
-            zIndex: 50,
-            display: "flex",
-            gap: 8,
-            overflowX: "auto",
-            padding: "10px 0",
-            background: COL.bg,
-            borderBottom: `1px solid ${COL.border}`,
-            marginBottom: 12,
-          } : {
-            width: 200,
-            flexShrink: 0,
-            borderRight: `1px solid ${COL.border}`,
-            paddingRight: 12,
-            marginRight: 16,
-            marginBottom: 16,
-            position: "sticky",
-            top: 12,
-            alignSelf: "flex-start",
-            maxHeight: "calc(100vh - 24px)",
-            overflowY: "auto",
-          }}
-        >
-          {DETAIL_NAV.map((item) => {
-            const active = activeNav === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => scrollToSection(item.id)}
-                style={isMobile ? {
-                  flexShrink: 0,
-                  whiteSpace: "nowrap",
-                  padding: "8px 14px",
-                  borderRadius: 999,
-                  border: `1px solid ${active ? COL.model : COL.border}`,
-                  background: active ? "rgba(234,88,0,0.12)" : "transparent",
-                  color: active ? COL.text : COL.textSecondary,
-                  fontWeight: active ? 800 : 600,
-                  fontSize: 13,
-                  cursor: "pointer",
-                  fontFamily: "inherit",
-                } : {
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  width: "100%",
-                  textAlign: "left",
-                  border: "none",
-                  background: active ? "rgba(234,88,0,0.08)" : "transparent",
-                  borderRadius: 8,
-                  padding: "10px 10px 10px 6px",
-                  marginBottom: 4,
-                  cursor: "pointer",
-                  fontFamily: "inherit",
-                  fontSize: 13,
-                  fontWeight: active ? 800 : 600,
-                  color: active ? COL.text : COL.textSecondary,
-                }}
-              >
-                {!isMobile && (
-                  <span style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: 2,
-                    background: active ? TAB_ACCENT : "transparent",
-                    flexShrink: 0,
-                  }}
-                  />
-                )}
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
-        <div style={{ flex: 1, minWidth: isMobile ? 0 : 280, paddingBottom: 48 }}>
-          {gameLive && (
-            <LiveGameBanner g={g} liveRow={liveRow} feed={feed} />
-          )}
-          <div style={{ marginBottom: 24 }}>
-            <BreakdownDarkCard g={g} standings={standings} awayRecStr={awayRecStr} homeRecStr={homeRecStr} />
-          </div>
-          {gameFinished && (
-            <GameFinalScoreboardCard
-              awayTeamName={g.away_team}
-              homeTeamName={g.home_team}
-              awayAbbr={abA}
-              homeAbbr={abH}
-              awayRuns={arFinal}
-              homeRuns={hrFinal}
-              awayRec={awayRecStr}
-              homeRec={homeRecStr}
-              awayDiv={awayDiv}
-              homeDiv={homeDiv}
-              feed={feed}
-              themeAway={themeAway}
-              themeHome={themeHome}
-            />
-          )}
-
-          <section id="detail-section-pitching" style={sectionStyle}>
-            {sectionTitle("STARTING PITCHING")}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12 }}>
-              {[
-                { side: "away", team: g.away_team, theme: themeAway, sp: e?.away?.spName || g.away_sp_name, stats: e?.away?.stats, spStatus: e?.away?.spStatus, starts: awayStarts },
-                { side: "home", team: g.home_team, theme: themeHome, sp: e?.home?.spName || g.home_sp_name, stats: e?.home?.stats, spStatus: e?.home?.spStatus, starts: homeStarts },
-              ].map((col) => (
-                <div
-                  key={col.side}
-                  style={{
-                    borderRadius: 12,
-                    border: `1px solid ${COL.border}`,
-                    background: COL.card,
-                    boxShadow: `0 4px 16px rgba(15,23,42,0.07), 0 0 0 1px ${col.theme.stroke}`,
-                    overflow: "hidden",
-                  }}
-                >
-                  <div style={{ height: 4, background: col.theme.primary }} />
-                  <div style={{
-                    padding: "12px 14px",
-                    background: `linear-gradient(135deg, ${col.theme.soft} 0%, ${CSS_CARD} 100%)`,
-                    borderBottom: `1px solid ${COL.border}`,
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 10,
-                  }}
-                  >
-                    <Logo team={col.team} size={26} />
-                    <div style={{ display: "flex", flexDirection: "column", lineHeight: 1.1, minWidth: 0 }}>
-                      <span style={{ fontSize: 10, fontWeight: 800, color: COL.textMuted, letterSpacing: "0.08em" }}>PITCHING</span>
-                      <span style={{
-                        fontSize: 14,
-                        fontWeight: 800,
-                        color: COL.text,
-                        letterSpacing: "-0.01em",
-                        marginTop: 2,
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                      }}
-                      >{col.team}</span>
-                    </div>
-                  </div>
-                  <div style={{ padding: 12 }}>
-                    <PitcherStarterCard spName={col.sp} stats={col.stats} theme={col.theme} spStatus={col.spStatus} />
-                    <div style={{
-                      fontSize: 10,
-                      fontWeight: 800,
-                      color: COL.textMuted,
-                      letterSpacing: "0.08em",
-                      marginTop: 14,
-                      marginBottom: 6,
-                      paddingLeft: 2,
-                    }}
-                    >LAST 3 STARTS
-                    </div>
-                    <PitcherLastStartsTable loading={col.starts.loading} rows={col.starts.rows} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-
+    <div className="gm-detail">
+      <MatchupOverview row={row} feed={feed} standings={standings} venue={venueLabel} onBack={onBack} cutoff={cutoff}/>
+      {row.actual!=null && <FinalReview row={row} compact={isMobile}/>}
+      {gameLive && <LiveGameBanner g={g} liveRow={liveRow}/>}
+      <nav ref={sectionNav} aria-label="Game sections" className="gm-nav">
+        {isMobile?<label className="gm-jump">Game section
+          <select value="" onChange={e=>scrollToSection(e.target.value)}>
+            <option value="" disabled hidden>{DETAIL_NAV.find(([id])=>id===activeNav)?.[1]}</option>
+            {DETAIL_NAV.map(([id,name])=><option key={id} value={id}>{name}</option>)}
+          </select>
+        </label>:DETAIL_NAV.map(([id,name])=><button key={id} aria-current={activeNav===id?"location":undefined}
+           onClick={()=>scrollToSection(id)}>{name}</button>)}
+      </nav>
+      <section id="detail-section-pitching" style={sectionStyle}>
+        {sectionTitle("Starting pitchers")}
+        <Comparison row={row} head={t=>{
+          const pitcher=e?.[t.side];
+          return <>
+            <div className="eb-club"><Logo team={t.name} size={42}/></div>
+            {t.starter}<small>{[teamAbbr(t.name),pitcher?.stats?.hand,pitcher?.spStatus||"Starter"].filter(Boolean).join(" · ")}</small>
+          </>;
+        }}
+          metrics={[["ERA","era",-1],["WHIP","whip",-1],["K/9","k9",1],["BB/9","bb9",-1],["Innings","innings"],["Starts","gs"],["Record","record"]].map(([label,key,dir])=>
+            [label,t=>e?.[t.side]?.stats?.[key],dir])}/>
+        <div className="gm-logs">{[awayStarts,homeStarts].map((starts,i)=>
+          <div className="hc-panel" key={i}><strong>{row.teams[i].starter} · Last 3 starts</strong>
+            <PitcherLastStartsTable loading={starts.loading} rows={starts.rows}/></div>)}</div>
+      </section>
           <section id="detail-section-lineup" style={sectionStyle}>
-            {sectionTitle("LINEUP — BATTERS")}
+            {sectionTitle(hasFeedBatters?"Batting box score":"Lineups")}
             {hasFeedBatters ? (
               <BattersBoxGrid
                 awayAbbr={abA}
@@ -4210,7 +3558,7 @@ function GameDetailPage({
                 themeHome={themeHome}
               />
             ) : hasLineupData ? (
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: 16 }}>
                 {["away", "home"].map((side) => {
                   const slots = e[side]?.lineup || [];
                   const title = side === "away" ? g.away_team : g.home_team;
@@ -4260,7 +3608,7 @@ function GameDetailPage({
                                   </span>
                                 ) : row.name}
                               </td>
-                              <td style={{ padding: "7px 10px", textAlign: "right", fontVariantNumeric: "tabular-nums", color: th.primary, fontWeight: 700, fontSize: 12 }}>
+                              <td style={{ padding: "7px 10px", textAlign: "right", fontVariantNumeric: "tabular-nums", color: COL.text, fontWeight: 700, fontSize: 12 }}>
                                 {row.avg != null && row.avg !== "—" ? row.avg : <span style={{ color: COL.textMuted }}>—</span>}
                               </td>
                             </tr>
@@ -4277,13 +3625,13 @@ function GameDetailPage({
           </section>
 
           <section id="detail-section-props" style={sectionStyle}>
-            {sectionTitle("PLAYER PROPS")}
+            {sectionTitle("Player props")}
             {propsLoading ? (
               placeholder("Loading player prop predictions…")
             ) : !gameBatters.length && !gamePitchers.length ? (
               placeholder(
                 hasLineupData
-                  ? "Prop predictions for this game are not in the database yet. Run morning inference after lineups are confirmed."
+                  ? "No player projections are available for this matchup."
                   : "Player props appear once lineups are confirmed and morning inference has run.",
               )
             ) : (
@@ -4291,10 +3639,10 @@ function GameDetailPage({
                 <div style={{ fontSize: 11, fontWeight: 800, color: COL.textMuted, letterSpacing: "0.08em", marginBottom: 10 }}>STARTING PITCHERS</div>
                 <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", gap: 16, flexWrap: isMobile ? "nowrap" : "wrap", marginBottom: 24 }}>
                   <div style={{ flex: isMobile ? "none" : 1, minWidth: 0, width: isMobile ? "100%" : undefined }}>
-                    <PitcherPropCard pitcher={homePitcher} teamName={g.home_team} theme={themeHome} oppSpName={awayPitcher?.pitcher_name} liveActuals={homePitcherLive} />
+                    <PitcherPropCard gameFinished={gameFinished} pitcher={awayPitcher} teamName={g.away_team} theme={themeAway} oppSpName={homePitcher?.pitcher_name} liveActuals={awayPitcherLive} />
                   </div>
                   <div style={{ flex: isMobile ? "none" : 1, minWidth: 0, width: isMobile ? "100%" : undefined }}>
-                    <PitcherPropCard pitcher={awayPitcher} teamName={g.away_team} theme={themeAway} oppSpName={homePitcher?.pitcher_name} liveActuals={awayPitcherLive} />
+                    <PitcherPropCard gameFinished={gameFinished} pitcher={homePitcher} teamName={g.home_team} theme={themeHome} oppSpName={awayPitcher?.pitcher_name} liveActuals={homePitcherLive} />
                   </div>
                 </div>
                 <div style={{ fontSize: 11, fontWeight: 800, color: COL.textMuted, letterSpacing: "0.08em", marginBottom: 10 }}>BATTING LINEUPS</div>
@@ -4303,8 +3651,8 @@ function GameDetailPage({
                   awayTeam={g.away_team}
                   homeBatters={homeBatters}
                   awayBatters={awayBatters}
-                  homePitcherName={awayPitcher?.pitcher_name}
-                  awayPitcherName={homePitcher?.pitcher_name}
+                  {...starters(g,homePitcher,awayPitcher)}
+                  Logo={Logo}
                   themeHome={themeHome}
                   themeAway={themeAway}
                   expandedBatterId={expandedBatterId}
@@ -4314,8 +3662,8 @@ function GameDetailPage({
                   feedAwayBatters={feed?.awayBatters}
                   showBoxScore={gameLive || gameFinished}
                   gameFinished={gameFinished}
-                  renderExpanded={(batter, teamTitle) => (
-                    <ExpandedBatterCard batter={batter} teamTitle={teamTitle} />
+                  renderExpanded={(batter, teamTitle, opponent) => (
+                    <ExpandedBatterCard batter={batter} teamTitle={teamTitle} opponent={opponent} />
                   )}
                 />
               </>
@@ -4323,25 +3671,25 @@ function GameDetailPage({
           </section>
 
           <section id="detail-section-last10" style={sectionStyle}>
-            {sectionTitle("LAST 10")}
+            {sectionTitle("Last 10 games")}
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12 }}>
               <TeamRecentFormColumn
                 teamName={g.away_team}
                 seasonYear={seasonYear}
-                excludeGamePk={g.game_id}
+                excludeGamePk={g.game_id} cutoff={cutoff}
                 theme={themeAway}
               />
               <TeamRecentFormColumn
                 teamName={g.home_team}
                 seasonYear={seasonYear}
-                excludeGamePk={g.game_id}
+                excludeGamePk={g.game_id} cutoff={cutoff}
                 theme={themeHome}
               />
             </div>
           </section>
 
           <section id="detail-section-weather" style={sectionStyle}>
-            {sectionTitle("WEATHER")}
+            {sectionTitle("Game conditions")}
             <GameWeatherSection
               weather={weather}
               forecast={weatherForecast}
@@ -4350,338 +3698,12 @@ function GameDetailPage({
             />
           </section>
 
-          <section id="detail-section-umpire" style={sectionStyle}>
-            {sectionTitle("UMPIRE")}
-            <div style={{
-              border: `1px solid ${COL.border}`,
-              borderRadius: 12,
-              overflow: "hidden",
-              maxWidth: 480,
-              background: COL.card,
-              boxShadow: `0 4px 14px rgba(15,23,42,0.08), 0 0 0 1px ${themeHome.stroke}`,
-            }}
-            >
-              <div style={{
-                height: 4,
-                background: `linear-gradient(90deg, ${themeAway.primary} 0%, ${themeHome.primary} 100%)`,
-              }}
-              />
-              <div style={{ ...GP_STAT_HEADER, textAlign: "left", padding: "10px 14px" }}>Home plate umpire</div>
-              <div style={{ padding: "16px 18px", background: CSS_CARD }}>
-                <div style={{ fontSize: 22, fontWeight: 800, color: COL.text, letterSpacing: "-0.02em" }}>{e?.umpireName ?? "—"}</div>
-              </div>
-            </div>
-          </section>
-
+          <p className="gm-ump">Home plate umpire · <b>{e?.umpireName || "Unavailable"}</b></p>
           <section id="detail-section-moneyline" style={sectionStyle}>
-            {sectionTitle("MONEY LINE")}
-            <SteamMoveCallout g={g} themeAway={themeAway} themeHome={themeHome} />
-            {!oddsKeyMissing && safeBookRows.length > 0 && (
-              <div style={{
-                marginTop: 14,
-                border: `1px solid ${COL.border}`,
-                borderRadius: 12,
-                overflow: "hidden",
-                background: COL.card,
-                boxShadow: `0 4px 14px rgba(15,23,42,0.07)`,
-              }}
-              >
-                <div style={{
-                  height: 4,
-                  background: `linear-gradient(90deg, ${themeAway.primary} 0%, ${themeAway.primary} 50%, ${themeHome.primary} 50%, ${themeHome.primary} 100%)`,
-                }}
-                />
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", background: "#1a202c" }}>
-                  <span style={{ fontSize: 10, fontWeight: 800, color: CSS_TEXT, letterSpacing: "0.1em", textTransform: "uppercase" }}>Per-book lines</span>
-                  <span style={{ fontSize: 10.5, fontWeight: 600, color: "rgba(255,255,255,0.55)", background: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: 999, padding: "2px 10px", letterSpacing: 0.2 }}>
-                    📌 Pre-first pitch odds
-                  </span>
-                </div>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-                  <thead>
-                    <tr style={{ background: COL.cardInner }}>
-                      <th style={{
-                        textAlign: "left",
-                        padding: "10px 14px",
-                        fontSize: 10,
-                        fontWeight: 800,
-                        color: COL.textSecondary,
-                        letterSpacing: "0.06em",
-                        borderBottom: `1px solid ${COL.border}`,
-                      }}
-                      >BOOK</th>
-                      <th style={{
-                        textAlign: "right",
-                        padding: "10px 14px",
-                        fontSize: 10,
-                        fontWeight: 800,
-                        color: themeAway.primary,
-                        letterSpacing: "0.06em",
-                        borderBottom: `2px solid ${themeAway.primary}`,
-                        background: themeAway.soft,
-                      }}
-                      >{abA}</th>
-                      <th style={{
-                        textAlign: "right",
-                        padding: "10px 14px",
-                        fontSize: 10,
-                        fontWeight: 800,
-                        color: themeHome.primary,
-                        letterSpacing: "0.06em",
-                        borderBottom: `2px solid ${themeHome.primary}`,
-                        background: themeHome.soft,
-                      }}
-                      >{abH}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {safeBookRows.map((b, i) => (
-                      <tr
-                        key={b.key}
-                        style={{
-                          borderTop: `1px solid ${COL.border}`,
-                          background: i % 2 === 1 ? CSS_CARD_ALT : CSS_CARD,
-                        }}
-                      >
-                        <td style={{ padding: "11px 14px", fontWeight: 700, color: COL.text }}>{b.title}</td>
-                        <td style={{
-                          padding: "11px 14px",
-                          textAlign: "right",
-                          fontVariantNumeric: "tabular-nums",
-                          fontWeight: 800,
-                          color: CSS_TEXT,
-                          background: themeAway.soft,
-                        }}
-                        >{b.away != null ? fmt(b.away) : "—"}</td>
-                        <td style={{
-                          padding: "11px 14px",
-                          textAlign: "right",
-                          fontVariantNumeric: "tabular-nums",
-                          fontWeight: 800,
-                          color: CSS_TEXT,
-                          background: themeHome.soft,
-                        }}
-                        >{b.home != null ? fmt(b.home) : "—"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {(oddsKeyMissing || oddsQuotaExhausted) && (
-              <div style={{
-                marginTop: 14,
-                border: `1px solid rgba(245,158,11,0.35)`,
-                borderRadius: 12,
-                background: "rgba(245,158,11,0.06)",
-                padding: "12px 16px",
-                fontSize: 13,
-                color: COL.textSecondary,
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-              }}
-              >
-                <span style={{ fontSize: 16 }}>⚠️</span>
-                {clientOddsDisabled
-                  ? PER_BOOK_ODDS_UNAVAILABLE_MSG
-                  : oddsQuotaExhausted
-                  ? "Odds API monthly quota exhausted — per-book lines unavailable until the quota resets. Upgrade at the-odds-api.com if needed."
-                  : <>Set <code style={{ fontSize: 12 }}>VITE_ODDS_API_KEY</code> to load sportsbook moneylines.</>
-                }
-              </div>
-            )}
-            {!oddsKeyMissing && !oddsQuotaExhausted && safeBookRows.length === 0 && !gameLive && !gameFinished && (
-              <div style={{
-                marginTop: 14,
-                border: `1px solid ${COL.border}`,
-                borderRadius: 12,
-                background: COL.card,
-                padding: "14px 16px",
-                fontSize: 13,
-                color: COL.textMuted,
-              }}
-              >
-                No per-book lines available for this matchup yet.
-              </div>
-            )}
-            {gameFinished && !gameLive && (() => {
-              const ch = g.closing_home_price ?? g.morning_home_price;
-              const ca = g.closing_away_price ?? g.morning_away_price;
-              if (!ch && !ca) return null;
-              return (
-                <div style={{ marginTop: 14, border: `1px solid ${COL.border}`, borderRadius: 12, overflow: "hidden", background: COL.card, boxShadow: `0 4px 14px rgba(15,23,42,0.07)` }}>
-                  <div style={{ height: 4, background: `linear-gradient(90deg, ${themeAway.primary} 0%, ${themeAway.primary} 50%, ${themeHome.primary} 50%, ${themeHome.primary} 100%)` }} />
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", background: "#1a202c" }}>
-                    <span style={{ fontSize: 10, fontWeight: 800, color: CSS_TEXT, letterSpacing: "0.1em", textTransform: "uppercase" }}>Closing consensus lines</span>
-                    <span style={{ fontSize: 10.5, fontWeight: 600, color: "rgba(255,255,255,0.55)", background: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: 999, padding: "2px 10px", letterSpacing: 0.2 }}>
-                      📌 Pre-first pitch odds
-                    </span>
-                  </div>
-                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-                    <thead>
-                      <tr style={{ background: COL.cardInner }}>
-                        <th style={{ textAlign: "left", padding: "10px 14px", fontSize: 10, fontWeight: 800, color: COL.textSecondary, letterSpacing: "0.06em", borderBottom: `1px solid ${COL.border}` }}>LINE</th>
-                        <th style={{ textAlign: "right", padding: "10px 14px", fontSize: 10, fontWeight: 800, color: themeAway.primary, letterSpacing: "0.06em", borderBottom: `2px solid ${themeAway.primary}`, background: themeAway.soft }}>{abA}</th>
-                        <th style={{ textAlign: "right", padding: "10px 14px", fontSize: 10, fontWeight: 800, color: themeHome.primary, letterSpacing: "0.06em", borderBottom: `2px solid ${themeHome.primary}`, background: themeHome.soft }}>{abH}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {g.morning_away_price != null && (
-                        <tr style={{ borderTop: `1px solid ${COL.border}`, background: CSS_CARD }}>
-                          <td style={{ padding: "11px 14px", fontWeight: 700, color: COL.text }}>Opening</td>
-                          <td style={{ padding: "11px 14px", textAlign: "right", fontVariantNumeric: "tabular-nums", fontWeight: 800, color: CSS_TEXT, background: themeAway.soft }}>{fmt(g.morning_away_price)}</td>
-                          <td style={{ padding: "11px 14px", textAlign: "right", fontVariantNumeric: "tabular-nums", fontWeight: 800, color: CSS_TEXT, background: themeHome.soft }}>{fmt(g.morning_home_price)}</td>
-                        </tr>
-                      )}
-                      {g.closing_away_price != null && (
-                        <tr style={{ borderTop: `1px solid ${COL.border}`, background: "rgba(15,23,42,0.015)" }}>
-                          <td style={{ padding: "11px 14px", fontWeight: 700, color: COL.text }}>Closing</td>
-                          <td style={{ padding: "11px 14px", textAlign: "right", fontVariantNumeric: "tabular-nums", fontWeight: 800, color: CSS_TEXT, background: themeAway.soft }}>{fmt(g.closing_away_price)}</td>
-                          <td style={{ padding: "11px 14px", textAlign: "right", fontVariantNumeric: "tabular-nums", fontWeight: 800, color: CSS_TEXT, background: themeHome.soft }}>{fmt(g.closing_home_price)}</td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              );
-            })()}
+            {sectionTitle("Odds & totals")}
+            <MarketComparison row={row}/>
+            <SteamMoveCallout g={g} themeAway={themeAway} themeHome={themeHome}/>
           </section>
-
-          {/* ── RUN LINE ────────────────────────────────────────── */}
-          <section id="detail-section-runline" style={sectionStyle}>
-            {sectionTitle("RUN LINE")}
-            {!gameLive && !gameFinished && safeRunlineRows.length > 0 && (() => {
-              // Compute consensus line (average of first-book point) for move display
-              const firstPoint = safeRunlineRows[0]?.awayPoint;
-              return (
-                <div style={{ border: `1px solid ${COL.border}`, borderRadius: 12, overflow: "hidden", background: COL.card, boxShadow: `0 4px 14px rgba(15,23,42,0.07)` }}>
-                  <div style={{ height: 4, background: `linear-gradient(90deg, ${themeAway.primary} 0%, ${themeAway.primary} 50%, ${themeHome.primary} 50%, ${themeHome.primary} 100%)` }} />
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", background: "#1a202c" }}>
-                    <span style={{ fontSize: 10, fontWeight: 800, color: CSS_TEXT, letterSpacing: "0.1em", textTransform: "uppercase" }}>Per-book run lines</span>
-                    <span style={{ fontSize: 10.5, fontWeight: 600, color: "rgba(255,255,255,0.55)", background: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: 999, padding: "2px 10px", letterSpacing: 0.2 }}>
-                      📌 Pre-first pitch odds
-                    </span>
-                  </div>
-                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-                    <thead>
-                      <tr style={{ background: COL.cardInner }}>
-                        <th style={{ textAlign: "left", padding: "10px 14px", fontSize: 10, fontWeight: 800, color: COL.textSecondary, letterSpacing: "0.06em", borderBottom: `1px solid ${COL.border}` }}>BOOK</th>
-                        <th style={{ textAlign: "right", padding: "10px 14px", fontSize: 10, fontWeight: 800, color: themeAway.primary, letterSpacing: "0.06em", borderBottom: `2px solid ${themeAway.primary}`, background: themeAway.soft }}>{abA} LINE</th>
-                        <th style={{ textAlign: "right", padding: "10px 14px", fontSize: 10, fontWeight: 800, color: themeAway.primary, letterSpacing: "0.06em", borderBottom: `2px solid ${themeAway.primary}`, background: themeAway.soft }}>{abA} ODDS</th>
-                        <th style={{ textAlign: "right", padding: "10px 14px", fontSize: 10, fontWeight: 800, color: themeHome.primary, letterSpacing: "0.06em", borderBottom: `2px solid ${themeHome.primary}`, background: themeHome.soft }}>{abH} LINE</th>
-                        <th style={{ textAlign: "right", padding: "10px 14px", fontSize: 10, fontWeight: 800, color: themeHome.primary, letterSpacing: "0.06em", borderBottom: `2px solid ${themeHome.primary}`, background: themeHome.soft }}>{abH} ODDS</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {safeRunlineRows.map((b, i) => {
-                        const awayLineStr = b.awayPoint != null ? (b.awayPoint > 0 ? `+${b.awayPoint}` : String(b.awayPoint)) : "—";
-                        const homeLineStr = b.homePoint != null ? (b.homePoint > 0 ? `+${b.homePoint}` : String(b.homePoint)) : "—";
-                        return (
-                          <tr key={b.key} style={{ borderTop: `1px solid ${COL.border}`, background: i % 2 === 1 ? CSS_CARD_ALT : CSS_CARD }}>
-                            <td style={{ padding: "11px 14px", fontWeight: 700, color: COL.text }}>{b.title}</td>
-                            <td style={{ padding: "11px 14px", textAlign: "right", fontVariantNumeric: "tabular-nums", fontWeight: 800, color: CSS_TEXT, background: themeAway.soft }}>{awayLineStr}</td>
-                            <td style={{ padding: "11px 14px", textAlign: "right", fontVariantNumeric: "tabular-nums", fontWeight: 700, color: CSS_TEXT, background: themeAway.soft }}>{b.awayPrice != null ? fmt(b.awayPrice) : "—"}</td>
-                            <td style={{ padding: "11px 14px", textAlign: "right", fontVariantNumeric: "tabular-nums", fontWeight: 800, color: CSS_TEXT, background: themeHome.soft }}>{homeLineStr}</td>
-                            <td style={{ padding: "11px 14px", textAlign: "right", fontVariantNumeric: "tabular-nums", fontWeight: 700, color: CSS_TEXT, background: themeHome.soft }}>{b.homePrice != null ? fmt(b.homePrice) : "—"}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              );
-            })()}
-            {clientOddsDisabled && !gameLive && !gameFinished && (
-              <div style={{ marginTop: 4, border: `1px solid ${COL.border}`, borderRadius: 12, background: COL.card, padding: "14px 16px", fontSize: 13, color: COL.textMuted }}>
-                {PER_BOOK_ODDS_UNAVAILABLE_MSG}
-              </div>
-            )}
-            {!clientOddsDisabled && !gameLive && !gameFinished && !rlQuotaExhausted && safeRunlineRows.length === 0 && (
-              <div style={{ marginTop: 4, border: `1px solid ${COL.border}`, borderRadius: 12, background: COL.card, padding: "14px 16px", fontSize: 13, color: COL.textMuted }}>
-                No run line data available yet for this matchup.
-              </div>
-            )}
-            {(gameLive || gameFinished) && (() => {
-              const ch = g.closing_home_price ?? g.morning_home_price;
-              const ca = g.closing_away_price ?? g.morning_away_price;
-              if (!ch && !ca) return (
-                <div style={{ marginTop: 4, border: `1px solid ${COL.border}`, borderRadius: 12, background: COL.card, padding: "14px 16px", fontSize: 13, color: COL.textMuted }}>
-                  Run line data not available for this game.
-                </div>
-              );
-              return (
-                <div style={{ border: `1px solid ${COL.border}`, borderRadius: 12, overflow: "hidden", background: COL.card, boxShadow: `0 4px 14px rgba(15,23,42,0.07)` }}>
-                  <div style={{ height: 4, background: `linear-gradient(90deg, ${themeAway.primary} 0%, ${themeAway.primary} 50%, ${themeHome.primary} 50%, ${themeHome.primary} 100%)` }} />
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", background: "#1a202c" }}>
-                    <span style={{ fontSize: 10, fontWeight: 800, color: CSS_TEXT, letterSpacing: "0.1em", textTransform: "uppercase" }}>Run line not tracked live</span>
-                  </div>
-                  <div style={{ padding: "14px 16px", fontSize: 13, color: COL.textMuted }}>
-                    Per-book run line odds are only available before first pitch.
-                  </div>
-                </div>
-              );
-            })()}
-          </section>
-
-          {/* ── O/U TOTALS ──────────────────────────────────────── */}
-          <section id="detail-section-totals" style={sectionStyle}>
-            {sectionTitle("O/U TOTALS")}
-            {!gameLive && !gameFinished && safeTotalsRows.length > 0 && (
-              <div style={{ border: `1px solid ${COL.border}`, borderRadius: 12, overflow: "hidden", background: COL.card, boxShadow: `0 4px 14px rgba(15,23,42,0.07)` }}>
-                <div style={{ height: 4, background: `linear-gradient(90deg, ${themeAway.primary} 0%, ${themeAway.primary} 50%, ${themeHome.primary} 50%, ${themeHome.primary} 100%)` }} />
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", background: "#1a202c" }}>
-                  <span style={{ fontSize: 10, fontWeight: 800, color: CSS_TEXT, letterSpacing: "0.1em", textTransform: "uppercase" }}>Per-book O/U totals</span>
-                  <span style={{ fontSize: 10.5, fontWeight: 600, color: "rgba(255,255,255,0.55)", background: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: 999, padding: "2px 10px", letterSpacing: 0.2 }}>
-                    📌 Pre-first pitch odds
-                  </span>
-                </div>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-                  <thead>
-                    <tr style={{ background: COL.cardInner }}>
-                      <th style={{ textAlign: "left", padding: "10px 14px", fontSize: 10, fontWeight: 800, color: COL.textSecondary, letterSpacing: "0.06em", borderBottom: `1px solid ${COL.border}` }}>BOOK</th>
-                      <th style={{ textAlign: "right", padding: "10px 14px", fontSize: 10, fontWeight: 800, color: COL.textSecondary, letterSpacing: "0.06em", borderBottom: `1px solid ${COL.border}` }}>LINE</th>
-                      <th style={{ textAlign: "right", padding: "10px 14px", fontSize: 10, fontWeight: 800, color: "#22c55e", letterSpacing: "0.06em", borderBottom: `2px solid #22c55e`, background: "rgba(34,197,94,0.05)" }}>OVER</th>
-                      <th style={{ textAlign: "right", padding: "10px 14px", fontSize: 10, fontWeight: 800, color: "#ef4444", letterSpacing: "0.06em", borderBottom: `2px solid #ef4444`, background: "rgba(239,68,68,0.05)" }}>UNDER</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {safeTotalsRows.map((b, i) => (
-                      <tr key={b.key} style={{ borderTop: `1px solid ${COL.border}`, background: i % 2 === 1 ? CSS_CARD_ALT : CSS_CARD }}>
-                        <td style={{ padding: "11px 14px", fontWeight: 700, color: COL.text }}>{b.title}</td>
-                        <td style={{ padding: "11px 14px", textAlign: "right", fontVariantNumeric: "tabular-nums", fontWeight: 800, color: COL.text }}>{b.line}</td>
-                        <td style={{ padding: "11px 14px", textAlign: "right", fontVariantNumeric: "tabular-nums", fontWeight: 700, color: "#22c55e", background: "rgba(34,197,94,0.04)" }}>{b.overPrice != null ? fmt(b.overPrice) : "—"}</td>
-                        <td style={{ padding: "11px 14px", textAlign: "right", fontVariantNumeric: "tabular-nums", fontWeight: 700, color: "#ef4444", background: "rgba(239,68,68,0.04)" }}>{b.underPrice != null ? fmt(b.underPrice) : "—"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {clientOddsDisabled && !gameLive && !gameFinished && (
-              <div style={{ marginTop: 4, border: `1px solid ${COL.border}`, borderRadius: 12, background: COL.card, padding: "14px 16px", fontSize: 13, color: COL.textMuted }}>
-                {PER_BOOK_ODDS_UNAVAILABLE_MSG}
-              </div>
-            )}
-            {!clientOddsDisabled && !gameLive && !gameFinished && !totalsQuotaExhausted && safeTotalsRows.length === 0 && (
-              <div style={{ marginTop: 4, border: `1px solid ${COL.border}`, borderRadius: 12, background: COL.card, padding: "14px 16px", fontSize: 13, color: COL.textMuted }}>
-                No O/U totals data available yet for this matchup.
-              </div>
-            )}
-            {(gameLive || gameFinished) && (
-              <div style={{ border: `1px solid ${COL.border}`, borderRadius: 12, overflow: "hidden", background: COL.card, boxShadow: `0 4px 14px rgba(15,23,42,0.07)` }}>
-                <div style={{ height: 4, background: `linear-gradient(90deg, ${themeAway.primary} 0%, ${themeAway.primary} 50%, ${themeHome.primary} 50%, ${themeHome.primary} 100%)` }} />
-                <div style={{ padding: "10px 14px", background: "#1a202c" }}>
-                  <span style={{ fontSize: 10, fontWeight: 800, color: CSS_TEXT, letterSpacing: "0.1em", textTransform: "uppercase" }}>O/U totals not tracked live</span>
-                </div>
-                <div style={{ padding: "14px 16px", fontSize: 13, color: COL.textMuted }}>
-                  Per-book O/U totals are only available before first pitch.
-                </div>
-              </div>
-            )}
-          </section>
-        </div>
-      </div>
     </div>
   );
 }
@@ -4700,7 +3722,7 @@ function WindArrowBadge({ deg, size = 44 }) {
         width: size,
         height: size,
         borderRadius: 10,
-        background: "linear-gradient(135deg, #22C55E 0%, #16A34A 100%)",
+        background: "linear-gradient(135deg, #22C55E 0%, #34D399 100%)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -4722,14 +3744,10 @@ function WindArrowBadge({ deg, size = 44 }) {
   );
 }
 
-function formatForecastHourLabel(isoLocal, timezone) {
-  if (!isoLocal) return "—";
-  try {
-    const d = new Date(`${isoLocal}:00`);
-    return d.toLocaleTimeString("en-US", { timeZone: timezone, hour: "numeric", minute: "2-digit", hour12: true });
-  } catch {
-    return isoLocal.slice(11, 16);
-  }
+// Open-Meteo timezone=auto returns stadium wall time, already converted.
+function formatForecastHourLabel(isoLocal) {
+  const h = Number(isoLocal.slice(11, 13));
+  return `${h % 12 || 12}:${isoLocal.slice(14,16)} ${h < 12 ? "AM" : "PM"}`;
 }
 
 function GameWeatherSection({ weather, forecast, themeAway, themeHome }) {
@@ -4773,7 +3791,7 @@ function GameWeatherSection({ weather, forecast, themeAway, themeHome }) {
 
   const rows = forecast?.rows || [];
   const timezone = forecast?.timezone || "UTC";
-  const fallbackSingleRow = !rows.length && weather
+  const fallbackSingleRow = !rows.length && (weather?.temp || weather?.wind || weather?.condition)
     ? [{
       timeLocal: null,
       tempF: weather.temp ? Number(String(weather.temp).replace(/[^\d.-]/g, "")) : null,
@@ -4810,7 +3828,7 @@ function GameWeatherSection({ weather, forecast, themeAway, themeHome }) {
         style={{
           background: "linear-gradient(135deg, #0F172A 0%, #1E293B 100%)",
           padding: "18px 20px",
-          color: CSS_TEXT,
+          color: "#F1F5F9",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
@@ -4866,7 +3884,7 @@ function GameWeatherSection({ weather, forecast, themeAway, themeHome }) {
             <div style={{ fontSize: 11, fontWeight: 700, color: "rgba(226,232,240,0.65)", letterSpacing: "0.08em", textTransform: "uppercase" }}>
               Wind
             </div>
-            <div style={{ fontSize: 14, fontWeight: 800, color: CSS_TEXT, marginTop: 6 }}>
+            <div style={{ fontSize: 14, fontWeight: 800, color: "#F1F5F9", marginTop: 6 }}>
               {ballparkDir || headerCompass || "—"}
             </div>
           </div>
@@ -4881,6 +3899,9 @@ function GameWeatherSection({ weather, forecast, themeAway, themeHome }) {
         </div>
       </div>
 
+      <p style={{fontSize: 13, color: COL.textMuted}}>
+        {rows.length ? `Hourly forecast · ${timezone}` : "Hourly forecast unavailable for this game."}
+      </p>
       {tableRows.length > 0 && (
         <div style={{ overflowX: "auto" }}>
           <table
@@ -4915,7 +3936,7 @@ function GameWeatherSection({ weather, forecast, themeAway, themeHome }) {
                       background: CSS_CARD,
                     }}
                   >
-                    {r.timeLocal ? formatForecastHourLabel(r.timeLocal, timezone) : "Now"}
+                    {r.timeLocal ? formatForecastHourLabel(r.timeLocal) : "MLB report"}
                   </th>
                 ))}
               </tr>
@@ -4985,252 +4006,11 @@ function GameWeatherSection({ weather, forecast, themeAway, themeHome }) {
 /*  Inning-by-inning linescore table                                  */
 /* ------------------------------------------------------------------ */
 
-function LinescoreTable({
-  awayTeamName,
-  homeTeamName,
-  awayAbbr,
-  homeAbbr,
-  innings,
-  rhe,
-  themeAway,
-  themeHome,
-  currentInning = null,
-  inningState = null,
-}) {
-  const minInnings = 9;
-  const maxInn = Math.max(minInnings, (innings && innings.length) || 0);
-  const innNums = Array.from({ length: maxInn }, (_, i) => i + 1);
-  const awayInningRuns = (n) => {
-    const inn = innings?.find((x) => x.num === n);
-    return inn ? inn.away : undefined;
-  };
-  const homeInningRuns = (n) => {
-    const inn = innings?.find((x) => x.num === n);
-    return inn ? inn.home : undefined;
-  };
-  const isTop = typeof inningState === "string" && inningState.toLowerCase().startsWith("t");
-  const currentCol = currentInning != null ? Number(currentInning) : null;
-
-  const inningCell = (n, isAway) => {
-    const raw = isAway ? awayInningRuns(n) : homeInningRuns(n);
-    if (currentCol == null) {
-      return { text: raw != null ? raw : "·", color: raw != null ? COL.text : COL.textMuted };
-    }
-    if (n > currentCol) {
-      return { text: "·", color: COL.textMuted };
-    }
-    if (n < currentCol) {
-      return { text: raw != null ? raw : 0, color: COL.text };
-    }
-    // current inning
-    if (isAway) {
-      if (isTop) return { text: "—", color: COL.textSecondary };
-      return { text: raw != null ? raw : 0, color: COL.text };
-    }
-    if (isTop) return { text: "·", color: COL.textMuted };
-    return { text: "—", color: COL.textSecondary };
-  };
-
-  const cellStyle = {
-    padding: "8px 4px",
-    textAlign: "center",
-    fontSize: 14,
-    fontWeight: 700,
-    fontVariantNumeric: "tabular-nums",
-    fontFamily: FONT_MONO,
-  };
-  const rheCell = (v, bold = false) => (
-    <td
-      style={{
-        padding: "8px 8px",
-        textAlign: "center",
-        fontSize: 14,
-        fontWeight: bold ? 900 : 700,
-        color: bold ? COL.text : COL.textSecondary,
-        fontVariantNumeric: "tabular-nums",
-      }}
-    >{v ?? "—"}</td>
-  );
-
-  return (
-    <div
-      style={{
-        background: PANEL_BG,
-        border: `1px solid ${PANEL_BORDER}`,
-        borderRadius: 12,
-        overflow: "hidden",
-      }}
-    >
-      <div style={{ padding: "10px 14px 4px", overflowX: "auto" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: "inherit" }}>
-          <thead>
-            <tr>
-              <th style={{ padding: "4px 10px 4px 6px" }} />
-              {innNums.map((n) => (
-                <th
-                  key={n}
-                  style={{
-                    padding: "4px 4px",
-                    minWidth: 26,
-                    textAlign: "center",
-                    fontSize: 12,
-                    fontWeight: 700,
-                    color: currentCol === n ? "#DC2626" : COL.textMuted,
-                  }}
-                >
-                  {n}
-                </th>
-              ))}
-              <th style={{ padding: "4px 8px", textAlign: "center", fontSize: 12, fontWeight: 900, color: COL.text }}>R</th>
-              <th style={{ padding: "4px 8px", textAlign: "center", fontSize: 12, fontWeight: 700, color: COL.textMuted }}>H</th>
-              <th style={{ padding: "4px 8px", textAlign: "center", fontSize: 12, fontWeight: 700, color: COL.textMuted }}>E</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td style={{ padding: "6px 10px 6px 0", whiteSpace: "nowrap" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <Logo team={awayTeamName} size={20} />
-                  <span style={{ fontSize: 13, fontWeight: 800, color: themeAway?.primary || COL.text, letterSpacing: 0.2 }}>
-                    {awayAbbr}
-                  </span>
-                </div>
-              </td>
-              {innNums.map((n) => {
-                const { text, color } = inningCell(n, true);
-                return (
-                  <td key={n} style={{ ...cellStyle, color }}>
-                    {text}
-                  </td>
-                );
-              })}
-              {rheCell(rhe?.away?.r, true)}
-              {rheCell(rhe?.away?.h)}
-              {rheCell(rhe?.away?.e)}
-            </tr>
-            <tr style={{ borderTop: `1px solid ${PANEL_BORDER}` }}>
-              <td style={{ padding: "6px 10px 6px 0", whiteSpace: "nowrap" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <Logo team={homeTeamName} size={20} />
-                  <span style={{ fontSize: 13, fontWeight: 800, color: themeHome?.primary || COL.text, letterSpacing: 0.2 }}>
-                    {homeAbbr}
-                  </span>
-                </div>
-              </td>
-              {innNums.map((n) => {
-                const { text, color } = inningCell(n, false);
-                return (
-                  <td key={n} style={{ ...cellStyle, color }}>
-                    {text}
-                  </td>
-                );
-              })}
-              {rheCell(rhe?.home?.r, true)}
-              {rheCell(rhe?.home?.h)}
-              {rheCell(rhe?.home?.e)}
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/*  Live game banner (used by the game detail page)                   */
-/* ------------------------------------------------------------------ */
-
-function LiveGameBanner({ g, liveRow, feed }) {
-  const isMobile = useIsMobile();
+function LiveGameBanner({ g, liveRow }) {
   const atBat = useLiveAtBat(g.game_id, true);
-
-  const awayRunsLive = liveRow?.awayRuns ?? feed?.awayRuns ?? 0;
-  const homeRunsLive = liveRow?.homeRuns ?? feed?.homeRuns ?? 0;
-  const inningLabel = liveRow?.currentInning && liveRow?.inningState
-    ? `${liveRow.inningState} ${ordinal(liveRow.currentInning)}`
-    : null;
-  const venueLabel = liveRow?.venueName || null;
-  const themeAway = getTeamTheme(g.away_team);
-  const themeHome = getTeamTheme(g.home_team);
-  const hasLinescore = !!(feed?.innings?.length || feed?.rhe);
-
-  const scoreBlock = (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 12, minWidth: 0 }}>
-      <Logo team={g.away_team} size={isMobile ? 28 : 36} />
-      <span
-        style={{
-          fontSize: isMobile ? 28 : 34,
-          fontWeight: 900,
-          color: COL.text,
-          fontVariantNumeric: "tabular-nums",
-          fontFamily: FONT_MONO,
-          letterSpacing: "-0.02em",
-          lineHeight: 1,
-        }}
-      >{awayRunsLive}</span>
-      <span style={{ color: COL.textMuted, fontWeight: 700, fontSize: isMobile ? 18 : 22 }}>—</span>
-      <span
-        style={{
-          fontSize: isMobile ? 28 : 34,
-          fontWeight: 900,
-          color: COL.text,
-          fontVariantNumeric: "tabular-nums",
-          fontFamily: FONT_MONO,
-          letterSpacing: "-0.02em",
-          lineHeight: 1,
-        }}
-      >{homeRunsLive}</span>
-      <Logo team={g.home_team} size={isMobile ? 28 : 36} />
-    </div>
-  );
-
+  if (!liveRow) return null;
   return (
-    <div
-      style={{
-        borderRadius: 14,
-        overflow: "hidden",
-        border: `1px solid ${PANEL_BORDER}`,
-        background: PANEL_BG,
-        marginBottom: 16,
-      }}
-    >
-      {isMobile ? (
-        <div style={{ padding: "14px 16px", display: "flex", flexDirection: "column", gap: 10, borderBottom: `1px solid ${PANEL_BORDER}` }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-            <LiveBadge />
-            {inningLabel && <span style={{ fontWeight: 800, color: COL.text, fontSize: 14 }}>{inningLabel}</span>}
-          </div>
-          {scoreBlock}
-          {venueLabel && (
-            <span style={{ textAlign: "center", color: COL.textSecondary, fontWeight: 600, fontSize: 11 }}>{venueLabel}</span>
-          )}
-        </div>
-      ) : (
-        <div
-          style={{
-            padding: "14px 18px",
-            display: "grid",
-            gridTemplateColumns: "auto 1fr auto",
-            alignItems: "center",
-            gap: 12,
-            borderBottom: `1px solid ${PANEL_BORDER}`,
-          }}
-        >
-          <LiveBadge />
-          {scoreBlock}
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", flexShrink: 0, fontSize: 11, lineHeight: 1.3, minWidth: 100 }}>
-            {inningLabel && (
-              <span style={{ fontWeight: 800, color: COL.text, fontSize: 14 }}>{inningLabel}</span>
-            )}
-            {venueLabel && (
-              <span style={{ color: COL.textSecondary, fontWeight: 600, marginTop: 2 }}>
-                {venueLabel}
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
+    <div className="hc-panel gm-live">
       {liveRow && (
         <div
           style={{
@@ -5241,7 +4021,7 @@ function LiveGameBanner({ g, liveRow, feed }) {
             flexWrap: "wrap",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 12, flex: 1, minWidth: 260 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flex: 1, minWidth: 0, flexWrap: "wrap" }}>
             {(atBat?.pitches?.length > 0 || atBat?.batter) ? (
               <div
                 style={{
@@ -5337,1625 +4117,140 @@ function LiveGameBanner({ g, liveRow, feed }) {
         </div>
       )}
 
-      {hasLinescore && (
-        <div
-          style={{
-            padding: "0 16px 14px",
-          }}
-        >
-          <LinescoreTable
-            awayTeamName={g.away_team}
-            homeTeamName={g.home_team}
-            awayAbbr={teamAbbr(g.away_team)}
-            homeAbbr={teamAbbr(g.home_team)}
-            innings={feed?.innings || []}
-            rhe={feed?.rhe}
-            themeAway={themeAway}
-            themeHome={themeHome}
-            currentInning={liveRow?.currentInning ?? null}
-            inningState={liveRow?.inningState ?? null}
-          />
-        </div>
-      )}
     </div>
   );
 }
 
-/* ------------------------------------------------------------------ */
-/*  Compact schedule table for the homepage                           */
-/* ------------------------------------------------------------------ */
-
-function LiveBadge({ size = "md" }) {
-  const sm = size === "sm";
-  return (
-    <span
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 5,
-        background: COL.negative,
-        color: "#fff",
-        padding: sm ? "2px 7px" : "3px 10px",
-        borderRadius: 999,
-        fontSize: sm ? 9 : 10,
-        fontWeight: 800,
-        letterSpacing: 0.6,
-        textTransform: "uppercase",
-        boxShadow: "0 1px 4px rgba(239,68,68,0.4)",
-        whiteSpace: "nowrap",
-      }}
-    >
-      <span
-        style={{
-          width: sm ? 5 : 6,
-          height: sm ? 5 : 6,
-          borderRadius: "50%",
-          background: COL.card,
-          display: "inline-block",
-          animation: "mlbLivePulse 1.6s ease-in-out infinite",
-        }}
-      />
-      LIVE
-    </span>
-  );
-}
-
-const GAMES_TABLE_HEADER_STYLE = {
-  textAlign: "left",
-  fontSize: 10,
-  fontWeight: 800,
-  letterSpacing: 0.6,
-  textTransform: "uppercase",
-  color: "#4B5563",
-  padding: "10px 10px",
-  background: CSS_CARD_ALT,
-  whiteSpace: "nowrap",
-};
-const GAMES_TABLE_NUM_HEADER = { ...GAMES_TABLE_HEADER_STYLE, textAlign: "right" };
-const GAMES_NUM_CELL = { textAlign: "right" };
-
-const GAMES_TABLE_COLS = [
-  { key: "time", width: 108, label: "Time", style: GAMES_TABLE_HEADER_STYLE },
-  { key: "score", width: 52, label: "Score", style: GAMES_TABLE_NUM_HEADER },
-  { key: "teams", flex: true, minWidth: 220, label: "Teams", style: GAMES_TABLE_HEADER_STYLE },
-  { key: "pitchers", width: 148, label: "Pitchers", style: GAMES_TABLE_HEADER_STYLE },
-  { key: "model", width: 66, label: "Model", style: GAMES_TABLE_NUM_HEADER },
-  { key: "market", width: 66, label: "Market", style: GAMES_TABLE_NUM_HEADER },
-  { key: "odds", width: 60, label: "Odds", style: GAMES_TABLE_NUM_HEADER },
-  { key: "edge", width: 60, label: "Edge", style: GAMES_TABLE_NUM_HEADER },
-  { key: "runs", width: 54, label: "Runs", style: GAMES_TABLE_NUM_HEADER },
-  { key: "total", width: 54, label: "Total", style: GAMES_TABLE_NUM_HEADER },
-  { key: "ouline", width: 60, label: "O/U Line", style: GAMES_TABLE_NUM_HEADER },
-  { key: "rec", width: 108, label: "Rec", style: GAMES_TABLE_NUM_HEADER },
-];
-const GAMES_TABLE_MIN_WIDTH =
-  GAMES_TABLE_COLS.filter((c) => !c.flex).reduce((sum, c) => sum + (c.width || 0), 0)
-  + (GAMES_TABLE_COLS.find((c) => c.flex)?.minWidth || 0);
-const GAMES_REC_CELL_PAD = { paddingLeft: 12, paddingRight: 24 };
-
-const GAMES_SECTION_TITLE_STYLE = {
-  padding: "14px 16px",
-  fontSize: 13,
-  fontWeight: 900,
-  letterSpacing: "0.14em",
-  textTransform: "uppercase",
-  color: "#E5E7EB",
-  background: "#0D1420",
-  borderBottom: `1px solid ${COL.border}`,
-  borderTop: `1px solid ${COL.border}`,
+const gameNum = n => n == null || n === "" || !Number.isFinite(+n) ? null : +n;
+const displayNum = (n,d=1,suffix="") => gameNum(n)==null ? "—" : Number(n).toFixed(d)+suffix;
+const pctText = n => displayNum(n,1,"%");
+const signedText = (n,d=1) => n==null ? "—" : (n>0?"+":"")+displayNum(n,d);
+const statusLabels = {live:"Live", upcoming:"Upcoming", completed:"Final", postponed:"Postponed / canceled"};
+const boardModes = {
+  Overview:["Model","Market","Edge (pp)","Proj. runs","Total / line","Signal"],
+  Moneyline:["Model","Market","Edge (pp)","Fair odds","Book odds"],
+  Totals:["Proj. runs","Total","Line","Gap","Signal","Actual"],
+  Results:["Model","Proj. runs","Actual total","Line","Signal","Outcome"],
 };
 
-const GAMES_SECTION_ACCENT = {
-  live: { color: "#FCA5A5", borderLeft: "4px solid #EF4444" },
-  upcoming: { color: COL.model, borderLeft: `4px solid ${COL.model}` },
-  completed: { color: "#9CA3AF", borderLeft: "4px solid #6B7280" },
-};
-
-const GAMES_MONO = { fontFamily: FONT_MONO, fontVariantNumeric: "tabular-nums" };
-
-/** API SP name, else MLB schedule/boxscore enrichment from useGameEnrichment. */
-function resolveSideStarter(g, enrich, side) {
-  const sideEnrich = side === "away" ? enrich?.[g.game_id]?.away : enrich?.[g.game_id]?.home;
-  const apiName = side === "away" ? g.away_sp_name : g.home_sp_name;
-  return {
-    name: sideEnrich?.spName || apiName || null,
-    status: sideEnrich?.spStatus || null,
-  };
+function gameView(g,liveRow,standingsMap,enrich) {
+  const lr=liveRow || {};
+  const state=isPostponedOrCancelled(lr.status ?? g.status,lr.abstractGameState)
+    ? "postponed" : getHomepageGameSection(g,{[g.game_id]:lr});
+  const prices=pickPregameMlPrices(g);
+  const market=pickPregameMarketPct(g);
+  const fallback=deviggedMarketPct(prices.home,prices.away);
+  const teams=["away","home"].map(side=>{
+    const name=g[side+"_team"];
+    const model=winProbPercent(g["p_win_"+side]);
+    const prob=market[side] ?? fallback[side];
+    const rec=standingsMap?.[name];
+    return {name,side,model,market:prob,price:prices[side],
+      record:rec?.wins!=null && rec?.losses!=null ? rec.wins+"–"+rec.losses : lr[side+"Record"],
+      starter:enrich?.[side]?.spName || g[side+"_sp_name"] || "Starter TBD",
+      runs:gameNum(g[side+"_runs_pred"]),
+      edge:model!=null && prob!=null ? model-prob : null,
+      score:state==="completed" ? pickFinishedGameRuns(lr[side+"Runs"],g[side+"_runs"]) :
+        state==="live" ? gameNum(lr[side+"Runs"]) : null};
+  });
+  const [away,home]=teams;
+  const actual=state==="completed" && away.score!=null && home.score!=null ? away.score+home.score : null;
+  const total=gameNum(g.total_runs_pred), line=gameNum(g.morning_ou_line);
+  const gap=total!=null && line!=null ? total-line : null;
+  const call=state==="postponed"?null:computeOU(total,line);
+  const signal=call==="over"?"Over":call==="under"?"Under":null;
+  const outcome=gradeOuResult(call,actual,line);
+  const status=state==="live" && /warmup|delayed/i.test(lr.status??g.status) ? lr.status??g.status : state==="live" ? (lr.currentInning ? (lr.inningState||"Live")+" "+ordinal(lr.currentInning) : "Live")
+    : state==="upcoming" ? formatFirstPitchET(g.first_pitch_utc)||"TBD"
+    : state==="postponed" ? lr.status||g.status||"Postponed" : "Final";
+  return {g,state,teams,actual,total,line,gap,signal,outcome,status,edge:away.edge??home.edge};
 }
 
-function GamesTable({ sortedGames, live, enrich, onOpenDetail, standingsMap, scheduleDate }) {
-  // Ensure the pulse keyframe is injected once.
-  useEffect(() => {
-    const id = "mlb-live-pulse-kf";
-    if (typeof document === "undefined" || document.getElementById(id)) return;
-    const s = document.createElement("style");
-    s.id = id;
-    s.textContent = `@keyframes mlbLivePulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }`;
-    document.head.appendChild(s);
-  }, []);
-
-  const isMobile = useIsMobile();
-
-  const tableRows = useMemo(() => {
-    const liveG = [];
-    const upG = [];
-    const compG = [];
-    for (const g of sortedGames) {
-      const s = getHomepageGameSection(g, live);
-      if (s === "live") liveG.push(g);
-      else if (s === "completed") compG.push(g);
-      else upG.push(g);
-    }
-    const parts = [
-      { key: "live", title: "Games in progress", games: liveG },
-      { key: "upcoming", title: "Upcoming", games: upG },
-      { key: "completed", title: "Completed games", games: compG },
-    ].filter((p) => p.games.length > 0);
-
-    const n = sortedGames.length;
-    let globalIdx = 0;
-    const out = [];
-    for (const p of parts) {
-      out.push({ type: "section", k: p.key, title: p.title, count: p.games.length });
-      for (const g of p.games) {
-        out.push({
-          type: "game",
-          g,
-          sectionKey: p.key,
-          isFirst: globalIdx === 0,
-          isLast: globalIdx === n - 1,
-          isFirstInSection: out.length === 0 || out[out.length - 1].type === "section",
-        });
-        globalIdx += 1;
-      }
-    }
-    return out;
-  }, [sortedGames, live]);
-
-  return (
-    <div
-      style={
-        isMobile
-          ? {}
-          : {
-              background: COL.cardBg,
-              border: `1px solid ${COL.border}`,
-              borderRadius: 14,
-              overflow: "hidden",
-              boxShadow: "0 6px 20px rgba(15,23,42,0.06), 0 1px 3px rgba(15,23,42,0.04)",
-            }
-      }
-    >
-      {isMobile ? (
-        <div>
-          {tableRows.map((row, rowIdx) => {
-            if (row.type === "section") {
-              const isFirstSection = !tableRows.slice(0, rowIdx).some((r) => r.type === "section");
-              const isUpcoming = row.k === "upcoming";
-              const accent = GAMES_SECTION_ACCENT[row.k] || GAMES_SECTION_ACCENT.completed;
-              return (
-                <div
-                  key={`sec-${row.k}`}
-                  style={{
-                    ...GAMES_SECTION_TITLE_STYLE,
-                    ...accent,
-                    borderRadius: 8,
-                    margin: "4px 0 10px",
-                    border: "none",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 12,
-                  }}
-                >
-                  <span>{row.title}</span>
-                  {isUpcoming && scheduleDate && (
-                    <span
-                      style={{
-                        fontSize: 12,
-                        fontWeight: 600,
-                        letterSpacing: 0,
-                        textTransform: "none",
-                        color: "#6B7280",
-                        fontFamily: FONT_BODY,
-                      }}
-                    >
-                      {row.count} game{row.count === 1 ? "" : "s"} · {formatSectionScheduleDate(scheduleDate)}
-                    </span>
-                  )}
-                </div>
-              );
-            }
-            return (
-              <GamesTableRow
-                key={row.g.game_id}
-                g={row.g}
-                live={live}
-                enrich={enrich}
-                onOpenDetail={onOpenDetail}
-                standingsMap={standingsMap}
-                isLast={row.isLast}
-                isFirst={row.isFirst}
-                isFirstInSection={row.isFirstInSection}
-                isMobile
-              />
-            );
-          })}
-        </div>
-      ) : (
-      <div style={{ width: "100%", overflowX: "auto", WebkitOverflowScrolling: "touch" }}>
-        <table
-          style={{
-            width: "100%",
-            minWidth: GAMES_TABLE_MIN_WIDTH,
-            borderCollapse: "collapse",
-            fontFamily: "inherit",
-            tableLayout: "fixed",
-          }}
-        >
-          <colgroup>
-            {GAMES_TABLE_COLS.map((c) => (
-              <col
-                key={c.key}
-                style={c.flex ? undefined : { width: c.width ? `${c.width}px` : undefined }}
-              />
-            ))}
-          </colgroup>
-          <tbody>
-            {tableRows.map((row, rowIdx) => {
-              if (row.type === "section") {
-                const isFirstSection = !tableRows.slice(0, rowIdx).some((r) => r.type === "section");
-                const isUpcoming = row.k === "upcoming";
-                const accent = GAMES_SECTION_ACCENT[row.k] || GAMES_SECTION_ACCENT.completed;
-                return (
-                  <Fragment key={`sec-${row.k}`}>
-                    <tr>
-                      <td
-                        colSpan={GAMES_TABLE_COLS.length}
-                        style={{
-                          ...GAMES_SECTION_TITLE_STYLE,
-                          ...accent,
-                          borderTop: isFirstSection ? "none" : GAMES_SECTION_TITLE_STYLE.borderTop,
-                          paddingLeft: 12,
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-                          <span>{row.title}</span>
-                          {isUpcoming && scheduleDate && (
-                            <span
-                              style={{
-                                fontSize: 12,
-                                fontWeight: 600,
-                                letterSpacing: 0,
-                                textTransform: "none",
-                                color: "#6B7280",
-                                fontFamily: FONT_BODY,
-                              }}
-                            >
-                              {row.count} game{row.count === 1 ? "" : "s"} · {formatSectionScheduleDate(scheduleDate)}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                    <tr>
-                      {GAMES_TABLE_COLS.map((c) => (
-                        <th
-                          key={c.key}
-                          style={{
-                            ...c.style,
-                            borderBottom: `1px solid ${COL.border}`,
-                            position: "sticky",
-                            top: 0,
-                            zIndex: 1,
-                          }}
-                        >
-                          {c.label}
-                        </th>
-                      ))}
-                    </tr>
-                  </Fragment>
-                );
-              }
-              return (
-                <Fragment key={row.g.game_id}>
-                  <GamesTableRow
-                    g={row.g}
-                    live={live}
-                    enrich={enrich}
-                    onOpenDetail={onOpenDetail}
-                    standingsMap={standingsMap}
-                    isLast={row.isLast}
-                    isFirst={row.isFirst}
-                    isFirstInSection={row.isFirstInSection}
-                  />
-                </Fragment>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      )}
-    </div>
-  );
-}
-
-function GamesTableRow({ g, live, enrich, onOpenDetail, standingsMap, isLast, isFirst, isFirstInSection, isMobile = false }) {
-  const [hover, setHover] = useState(false);
-
-  const awayStarter = resolveSideStarter(g, enrich, "away");
-  const homeStarter = resolveSideStarter(g, enrich, "home");
-
-  const liveRow = live?.[g.game_id];
-  const detailed = liveRow?.status ?? g.status ?? "";
-  const abstract = liveRow?.abstractGameState ?? null;
-  const coded = liveRow?.codedGameState ?? null;
-  const gameFinished = isMlbGameFinished(detailed, abstract, coded);
-  const gamePostponed = isPostponedOrCancelled(detailed, abstract);
-  const gameLive = !gameFinished && !gamePostponed && (isLiveStatus(detailed) || isLiveStatus(g.status));
-
-  const themeAway = getTeamTheme(g.away_team);
-  const themeHome = getTeamTheme(g.home_team);
-
-  const { home: morningH, away: morningA } = pickPregameMlPrices(g);
-  const preMarket = pickPregameMarketPct(g);
-  const homeML = morningH != null ? fmt(morningH)
-    : (preMarket.home != null ? (toAmerican(preMarket.home / 100) ?? "—") : "—");
-  const awayML = morningA != null ? fmt(morningA)
-    : (preMarket.away != null ? (toAmerican(preMarket.away / 100) ?? "—") : "—");
-
-  const mpDev = deviggedMarketPct(morningH, morningA);
-  const marketPHome = preMarket.home ?? mpDev.home ?? null;
-  const marketPAway = preMarket.away ?? mpDev.away ?? null;
-
-  const modelPHome = winProbPercent(g.p_win_home);
-  const modelPAway = winProbPercent(g.p_win_away);
-
-  const edgeHome = (modelPHome != null && marketPHome != null) ? (modelPHome - marketPHome) : null;
-  const edgeAway = (modelPAway != null && marketPAway != null) ? (modelPAway - marketPAway) : null;
-
-  const awayRunsPred = g.away_runs_pred != null ? Number(g.away_runs_pred) : null;
-  const homeRunsPred = g.home_runs_pred != null ? Number(g.home_runs_pred) : null;
-  const totalPred = g.total_runs_pred != null ? Number(g.total_runs_pred) : null;
-
-  const ouLine = g.morning_ou_line ?? null;
-  const ouRec = computeOU(totalPred, ouLine);
-
-  const awayRunsActual = pickFinishedGameRuns(liveRow?.awayRuns, g.away_runs);
-  const homeRunsActual = pickFinishedGameRuns(liveRow?.homeRuns, g.home_runs);
-  const totalRunsActual =
-    awayRunsActual != null && homeRunsActual != null
-      ? Number(awayRunsActual) + Number(homeRunsActual)
-      : null;
-  const ouResult = gameFinished ? gradeOuResult(ouRec, totalRunsActual, ouLine) : null;
-  const awayRunsLive = gameLive ? (liveRow?.awayRuns ?? 0) : (gameFinished ? awayRunsActual : null);
-  const homeRunsLive = gameLive ? (liveRow?.homeRuns ?? 0) : (gameFinished ? homeRunsActual : null);
-
-  let inningLabel = null;
-  if (gameLive && liveRow?.currentInning && liveRow?.inningState) {
-    inningLabel = `${liveRow.inningState} ${ordinal(liveRow.currentInning)}`;
+function boardCell(row,key,mode) {
+  const pair=fn=>row.teams.map(t=><span data-team={teamAbbr(t.name)} key={t.side}>{fn(t)}</span>);
+  switch(key) {
+    case "Model":return pair(t=><b className="gm-blue">{pctText(t.model)}{t.model!=null && <span className="gm-meter" aria-hidden="true"><i style={{width:t.model+"%"}}/></span>}</b>);
+    case "Market":return pair(t=>pctText(t.market));
+    case "Edge (pp)":return pair(t=><span className={t.edge>0?"gm-positive":t.edge<0?"gm-negative":""}>{signedText(t.edge)}</span>);
+    case "Proj. runs":return pair(t=>displayNum(t.runs,2));
+    case "Book odds":return pair(t=>t.price==null?"—":fmt(t.price));
+    case "Fair odds":return pair(t=>t.model>0 && t.model<100 ? toAmerican(t.model/100) : "—");
+    case "Total / line":return <span><b>{displayNum(row.total,2)}</b> / {displayNum(row.line)}</span>;
+    case "Total":return displayNum(row.total,2);
+    case "Line":return displayNum(row.line);
+    case "Gap":return signedText(row.gap,2);
+    case "Signal":return row.signal ? <><b className="gm-pick" data-call={row.signal}>{row.signal}</b>{mode!=="Results" && <Grade value={row.outcome}/>}</> : "—";
+    case "Outcome":return row.outcome ? <Grade value={row.outcome}/> : "—";
+    default:return row.actual??"—";
   }
+}
 
-  const firstPitchParts = formatFirstPitchParts(g.first_pitch_utc);
-  const lineupsPending = g.lineup_pending === true || g.lineup_pending === "true" || g.lineup_pending === 1;
-  const awayRec = standingsMap?.[g.away_team];
-  const homeRec = standingsMap?.[g.home_team];
-
-  const onRowClick = () => onOpenDetail?.(g.game_id);
-
-  const finishedBg = "rgba(245,158,11,0.05)";
-  const finishedHoverBg = "rgba(245,158,11,0.09)";
-  const baseRowStyle = {
-    cursor: "pointer",
-    background: gameFinished
-      ? (hover ? finishedHoverBg : finishedBg)
-      : (hover ? "#141E2E" : CSS_CARD),
-    transition: "background 0.12s ease",
-  };
-  const finishedAccent = gameFinished
-    ? { borderLeft: "4px solid #F59E0B" }
-    : {};
-  const cellBase = {
-    padding: "10px 10px",
-    verticalAlign: "middle",
-    fontSize: 13,
-    color: COL.textPrimary,
-    borderTop: `1px solid ${COL.borderSoft || "#EEF2F6"}`,
-  };
-  const thickTop = { borderTop: "none" };
-  const noBottom = { borderBottom: "none" };
-  const gameDividerBorder = `1px dashed ${COL.borderSoft || "#374151"}`;
-
-  const teamRowCell = (isAway) => {
-    const name = isAway ? g.away_team : g.home_team;
-    const displayName = isMobile ? teamNickname(name) : name;
-    const rec = isAway ? awayRec : homeRec;
-    const liveRecStr = isAway ? liveRow?.awayRecord : liveRow?.homeRecord;
-    const recStr = liveRecStr
-      ?? (rec?.wins != null && rec?.losses != null ? `${rec.wins}-${rec.losses}` : null);
-    const isWinner = gameFinished && awayRunsActual != null && homeRunsActual != null
-      && (isAway ? awayRunsActual > homeRunsActual : homeRunsActual > awayRunsActual);
-    return (
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "nowrap", whiteSpace: "nowrap" }}>
-        <Logo team={name} size={22} />
-        <div
-          style={{
-            display: "flex",
-            alignItems: "baseline",
-            gap: 5,
-            flexWrap: "nowrap",
-            whiteSpace: "nowrap",
-          }}
-        >
-          <span
-            style={{
-              fontSize: 13.5,
-              fontWeight: isWinner ? 800 : 700,
-              color: CSS_TEXT,
-              whiteSpace: "nowrap",
-              flexShrink: 0,
-            }}
-            title={name}
-          >
-            {displayName}
-          </span>
-          {recStr && (
-            <span
-              style={{
-                fontSize: 11,
-                color: COL.textMuted,
-                fontWeight: 600,
-                ...GAMES_MONO,
-                flexShrink: 0,
-                whiteSpace: "nowrap",
-              }}
-            >
-              ({recStr})
-            </span>
-          )}
-        </div>
-      </div>
-    );
-  };
-
-  const scoreCell = (isAway) => {
-    const score = isAway ? awayRunsLive : homeRunsLive;
-    if (score == null || (!gameLive && !gameFinished)) {
-      return <span style={{ color: COL.textMuted, fontWeight: 600, ...GAMES_MONO }}>—</span>;
-    }
-    const isWinner = gameFinished && awayRunsActual != null && homeRunsActual != null
-      && (isAway ? awayRunsActual > homeRunsActual : homeRunsActual > awayRunsActual);
-    return (
-      <span
-        style={{
-          fontSize: 16,
-          fontWeight: 800,
-          color: isWinner ? COL.positive : (gameLive ? COL.negative : COL.textPrimary),
-          ...GAMES_MONO,
-        }}
-      >
-        {score}
-      </span>
-    );
-  };
-
-  const pitcherCell = (name, spStatus) => (
-    <span
-      style={{
-        fontSize: 13,
-        color: COL.textPrimary,
-        whiteSpace: "nowrap",
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-        display: "inline-block",
-        maxWidth: 160,
-      }}
-      title={
-        name
-          ? (spStatus === "probable" ? `${name} — MLB probable starter` : name)
-          : "Starter TBD"
-      }
-    >
-      {name || <span style={{ color: COL.textMuted, fontStyle: "italic" }}>TBD</span>}
-    </span>
-  );
-
-  const pctCell = (v, strong = false) => (
-    <span
-      style={{
-        fontSize: strong ? 13.5 : 13,
-        fontWeight: strong ? 800 : 600,
-        color: strong ? COL.model : COL.textSecondary,
-        ...GAMES_MONO,
-      }}
-    >
-      {v != null && Number.isFinite(v) ? `${v.toFixed(1)}%` : "—"}
-    </span>
-  );
-
-  /** Per matchup: higher model win% = green, lower = red, tie = dark text. */
-  const modelPctCell = (isAway) => {
-    const v = isAway ? modelPAway : modelPHome;
-    if (v == null || !Number.isFinite(v)) {
-      return <span style={{ color: COL.textMuted, fontWeight: 800, fontSize: 13.5, ...GAMES_MONO }}>—</span>;
-    }
-    const a = modelPAway;
-    const h = modelPHome;
-    let color = COL.model;
-    if (a != null && h != null && Number.isFinite(a) && Number.isFinite(h)) {
-      const d = a - h;
-      if (Math.abs(d) < 0.05) color = COL.text;
-      else if (d > 0) color = isAway ? COL.positive : COL.negative;
-      else color = isAway ? COL.negative : COL.positive;
-    }
-    return (
-      <span
-        style={{
-          fontSize: 13.5,
-          fontWeight: 800,
-          color,
-          ...GAMES_MONO,
-        }}
-      >
-        {v.toFixed(1)}%
-      </span>
-    );
-  };
-
-  const edgeCell = (v) => {
-    if (v == null || !Number.isFinite(v)) {
-      return <span style={{ color: COL.textMuted, fontWeight: 700, ...GAMES_MONO }}>—</span>;
-    }
-    const positive = v >= 0;
-    return (
-      <span
-        style={{
-          fontSize: 12.5,
-          fontWeight: 800,
-          color: positive ? COL.positive : COL.negative,
-          ...GAMES_MONO,
-        }}
-      >
-        {positive ? "+" : ""}{v.toFixed(1)}%
-      </span>
-    );
-  };
-
-  const mlCell = (v) => (
-    <span
-      style={{
-        fontSize: 12.5,
-        fontWeight: 700,
-        color: COL.textPrimary,
-        ...GAMES_MONO,
-      }}
-    >
-      {v}
-    </span>
-  );
-
-  const runsCell = (v) => (
-    <span style={{ fontSize: 12.5, fontWeight: 700, color: COL.textPrimary, ...GAMES_MONO }}>
-      {v != null ? v.toFixed(2) : "—"}
-    </span>
-  );
-
-  const timeCell = () => {
-    const timeStackStyle = {
-      display: "flex",
-      flexDirection: "column",
-      gap: 2,
-      minHeight: GAMES_TIME_MIN_HEIGHT,
-      justifyContent: "center",
-    };
-    if (gamePostponed) {
-      return (
-        <div style={{ ...timeStackStyle, alignItems: "flex-start" }}>
-          <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: 0.6, color: COL.textMuted, textTransform: "uppercase" }}>Postponed</span>
-        </div>
-      );
-    }
-    if (gameFinished) {
-      return (
-        <div style={{ ...timeStackStyle, alignItems: "flex-start" }}>
-          <span
-            style={{
-              fontSize: 10,
-              fontWeight: 800,
-              letterSpacing: 0.6,
-              color: "#92400E",
-              textTransform: "uppercase",
-              border: "1px solid rgba(245,158,11,0.4)",
-              padding: "2px 10px",
-              borderRadius: 999,
-              background: "rgba(245,158,11,0.15)",
-            }}
-          >
-            Final
-          </span>
-        </div>
-      );
-    }
-    if (gameLive) {
-      return (
-        <div style={{ ...timeStackStyle, alignItems: "flex-start" }}>
-          <LiveBadge size="sm" />
-          {inningLabel && (
-            <span style={{ fontSize: 9.5, fontWeight: 600, color: COL.textMuted, letterSpacing: 0.1 }}>
-              {inningLabel}
-            </span>
-          )}
-        </div>
-      );
-    }
-    return (
-      <div style={timeStackStyle}>
-        {firstPitchParts?.et ? (
-          <>
-            <span style={{ fontSize: 12.5, fontWeight: 800, color: COL.textPrimary, letterSpacing: 0.2, whiteSpace: "nowrap", ...GAMES_MONO }}>
-              {firstPitchParts.et} ET
-            </span>
-            {firstPitchParts.pt && (
-              <span style={{ fontSize: 10.5, color: COL.textMuted, fontWeight: 600, whiteSpace: "nowrap", ...GAMES_MONO }}>
-                {firstPitchParts.pt} PT
-              </span>
-            )}
-            {lineupsPending && (
-              <span
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  alignSelf: "flex-start",
-                  fontSize: 7.5,
-                  fontWeight: 800,
-                  letterSpacing: 0.35,
-                  lineHeight: 1.2,
-                  color: "#92400E",
-                  textTransform: "uppercase",
-                  border: "1px solid rgba(245,158,11,0.3)",
-                  padding: "1px 5px",
-                  borderRadius: 999,
-                  background: "rgba(245,158,11,0.1)",
-                  marginTop: 4,
-                  whiteSpace: "nowrap",
-                }}
-                title="Early pre-lineup prediction — updates when lineups are confirmed"
-              >
-                LINEUPS PENDING
-              </span>
-            )}
-          </>
-        ) : (
-          <span style={{ fontSize: 12, color: COL.textMuted, fontWeight: 600, ...GAMES_MONO }}>—</span>
-        )}
-      </div>
-    );
-  };
-
-  const totalCell = () => (
-    <span style={{ fontSize: 13, fontWeight: 800, color: COL.model, ...GAMES_MONO }}>
-      {totalPred != null ? totalPred.toFixed(2) : "—"}
-    </span>
-  );
-
-  const ouLineCell = () => (
-    <span style={{ fontSize: 12.5, fontWeight: 700, color: COL.textPrimary, ...GAMES_MONO }}>
-      {ouLine != null ? Number(ouLine).toFixed(1) : "—"}
-    </span>
-  );
-
-  const recCell = () => {
-    const emptyRec = (
-      <span
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          width: GAMES_REC_STACK_WIDTH,
-          color: COL.textMuted,
-          fontSize: 12.5,
-          fontWeight: 700,
-          ...GAMES_MONO,
-        }}
-      >
-        —
-      </span>
-    );
-    if (gamePostponed) return emptyRec;
-    let pill = null;
-    if (ouRec === "over") pill = <GamesOuRecPill color="green">Over</GamesOuRecPill>;
-    else if (ouRec === "under") pill = <GamesOuRecPill color="red">Under</GamesOuRecPill>;
-    else if (ouRec === "push") pill = <GamesOuRecPill color="gray">Pass</GamesOuRecPill>;
-    else return emptyRec;
-    const showGradeMark =
-      gameFinished && ouResult != null && ouRec !== "push" && ouResult !== "push";
-    if (gameFinished && ouResult === "push" && (ouRec === "over" || ouRec === "under")) {
-      return (
-        <span
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 5,
-            width: GAMES_REC_STACK_WIDTH,
-            flexWrap: "nowrap",
-          }}
-        >
-          {pill}
-          <span
-            aria-label="Push"
-            title="Push (final total equals market line)"
-            style={{ fontSize: 13, fontWeight: 700, color: COL.textMuted, lineHeight: 1, flex: "0 0 auto" }}
-          >
-            —
-          </span>
+function GamesTable({ sortedGames, live, enrich, onOpenDetail, standingsMap, options, setOptions }) {
+  const compact=useIsMobile(940);
+  const phone=useIsMobile(600);
+  const [filters,setFilters]=useState(false);
+  const {mode,query,status,sort,signals}=options;
+  const change=patch=>setOptions(prev=>({...prev,...patch}));
+  const all=sortedGames.map(g=>gameView(g,live[g.game_id],standingsMap,enrich?.[g.game_id]));
+  const rows=all.filter(row=>(status==="all"||status===row.state) && (!signals||row.signal) &&
+    row.teams.some(t=>[t.name,teamAbbr(t.name),t.starter].join(" ").toLowerCase().includes(query.toLowerCase().trim())));
+  const value=r=>sort==="edge"?Math.abs(r.edge??0):sort==="model"?Math.max(...r.teams.map(t=>t.model??0)):r.total??-1;
+  if(sort!=="time" && sort!=="slate")rows.sort((a,b)=>value(b)-value(a));
+  else if(sort==="time") rows.sort((a,b)=>(Date.parse(a.g.first_pitch_utc)||Infinity)-(Date.parse(b.g.first_pitch_utc)||Infinity));
+  const cols=boardModes[mode];
+  const count=kind=>all.filter(r=>r.outcome===kind).length;
+  return <div className="gm-board">
+    <div className="gm-controls" data-phone={phone}>
+      <div className="gm-switch" role="group" aria-label="Game view">{Object.keys(boardModes).map(m=>
+        <button key={m} aria-pressed={mode===m} onClick={()=>change({mode:m})}>{m}</button>)}</div>
+      <input aria-label="Search teams or starters" type="search" placeholder="Team or starter" value={query} onChange={e=>change({query:e.target.value})}/>
+      {phone&&<button className="hc-control gm-filter-toggle" aria-expanded={filters} onClick={()=>setFilters(v=>!v)}>
+        {filters?"Hide filters":"Filters"}{(status!=="all"||sort!=="slate")?" •":""}
+      </button>}
+      {(!phone||filters)&&<>
+      <select aria-label="Game status" value={status} onChange={e=>change({status:e.target.value})}>
+        <option value="all">All games</option>{Object.entries(statusLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+      </select>
+      <select aria-label="Sort games" value={sort} onChange={e=>change({sort:e.target.value})}>
+        <option value="slate">Game status</option><option value="time">First pitch</option><option value="edge">Largest edge</option>
+        <option value="model">Highest win %</option><option value="total">Highest total</option>
+      </select>
+      </>}
+    </div>
+    <div className="gm-summary">
+      <button aria-pressed={signals} onClick={()=>change({signals:!signals})}>Totals signals · {all.filter(r=>r.signal).length}</button>
+      {rows.length!==all.length && <span role="status">{rows.length} shown</span>}
+      {all.some(r=>r.outcome)&&<span className="gm-grades"><b>{count("hit")} hit</b><b>{count("miss")} missed</b><span>{count("push")} pushed</span></span>}
+    </div>
+    {!rows.length ? <Notice title="No games match your filters" retry={null}>
+      <button className="hc-control" onClick={()=>change({query:"",status:"all",signals:false})}>Clear filters</button>
+    </Notice> :
+    <div className="gm-list" style={{"--count":cols.length}}>
+      <div className="gm-grid gm-labels"><span>Status</span><span>Matchup / starter</span><span>Score</span>{cols.map(c=><span key={c}>{c}</span>)}</div>
+      {rows.map(row=><button className="gm-grid gm-row" key={row.g.game_id} onClick={()=>onOpenDetail(row.g.game_id)}>
+        <span className="gm-status" data-state={row.state}>{row.status}
+          {row.state==="upcoming" && [true,"true",1].includes(row.g.lineup_pending) && <small>Lineup pending</small>}
         </span>
-      );
-    }
-    if (!showGradeMark) return pill;
-    const isHit = ouResult === "hit";
-    const markBg = isHit ? "rgba(34,197,94,0.18)" : "rgba(239,68,68,0.18)";
-    const markColor = isHit ? COL.positive : COL.negative;
-    const markBorder = isHit ? "rgba(22,163,74,0.45)" : "rgba(220,38,38,0.45)";
-    return (
-      <span
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: 5,
-          width: GAMES_REC_STACK_WIDTH,
-          flexWrap: "nowrap",
-        }}
-      >
-        {pill}
-        <span
-          aria-label={isHit ? "Hit" : "Miss"}
-          title={isHit ? "Recommendation hit" : "Recommendation missed"}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            width: 18,
-            height: 18,
-            borderRadius: "50%",
-            background: markBg,
-            color: markColor,
-            border: `1.5px solid ${markBorder}`,
-            fontSize: 11,
-            fontWeight: 900,
-            lineHeight: 1,
-            flex: "0 0 auto",
-          }}
-        >
-          {isHit ? "✓" : "✕"}
-        </span>
-      </span>
-    );
-  };
-
-  const recDetailsLink = (
-    <button
-      type="button"
-      onClick={(e) => { e.stopPropagation(); onOpenDetail?.(g.game_id); }}
-      style={{
-        width: GAMES_REC_STACK_WIDTH,
-        fontSize: 11,
-        fontWeight: 600,
-        color: hover ? COL.model : "rgba(234, 88, 12, 0.55)",
-        background: "none",
-        border: "none",
-        padding: 0,
-        cursor: "pointer",
-        letterSpacing: 0.15,
-        transition: "color 0.12s ease",
-        whiteSpace: "nowrap",
-        textAlign: "center",
-        fontFamily: "inherit",
-      }}
-    >
-      Details →
-    </button>
-  );
-
-  const gameDividerTop = isFirstInSection ? "none" : gameDividerBorder;
-  const topCellShared = { ...cellBase, ...thickTop, ...noBottom, borderTop: gameDividerTop };
-  const bottomCellShared = { ...cellBase, borderTop: "none" };
-
-  // For rowspan cells, span both rows.
-  const rowSpan2Style = {
-    ...cellBase,
-    ...thickTop,
-    borderTop: gameDividerTop,
-    borderBottom: isLast ? "none" : undefined,
-    verticalAlign: "middle",
-  };
-  const rowSpanNumStyle = { ...rowSpan2Style, ...GAMES_NUM_CELL };
-
-  const onHoverOn = () => setHover(true);
-  const onHoverOff = () => setHover(false);
-
-  if (isMobile) {
-    const miniHdr = {
-      fontSize: 9,
-      fontWeight: 800,
-      letterSpacing: 0.5,
-      textTransform: "uppercase",
-      color: COL.textMuted,
-      textAlign: "right",
-    };
-    const miniAbbr = { fontSize: 11, fontWeight: 800, color: COL.textSecondary, ...GAMES_MONO };
-    const cellRight = { textAlign: "right" };
-    const awayAbbr = TEAM_ABBR[g.away_team] || g.away_team;
-    const homeAbbr = TEAM_ABBR[g.home_team] || g.home_team;
-    const rightNum = (isAway) => (gameLive || gameFinished ? scoreCell(isAway) : modelPctCell(isAway));
-    const stateAccent = gameLive ? "#EF4444" : gameFinished ? "#374151" : COL.model;
-
-    return (
-      <div
-        onClick={onRowClick}
-        style={{
-          cursor: onOpenDetail ? "pointer" : "default",
-          padding: "14px 16px",
-          marginBottom: 12,
-          background: COL.cardBg || "#111827",
-          border: `1px solid ${COL.border}`,
-          borderLeft: `3px solid ${stateAccent}`,
-          borderRadius: 12,
-          opacity: gameFinished ? 0.88 : 1,
-          display: "flex",
-          flexDirection: "column",
-          gap: 12,
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
-          <div>{timeCell()}</div>
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 9 }}>
-            {recCell()}
-            {recDetailsLink}
-            {(totalPred != null || ouLine != null) && (
-              <span style={{ fontSize: 10.5, color: COL.textMuted, fontWeight: 600, ...GAMES_MONO }}>
-                {totalPred != null ? `Tot ${totalPred.toFixed(2)}` : ""}
-                {totalPred != null && ouLine != null ? " · " : ""}
-                {ouLine != null ? `Line ${Number(ouLine).toFixed(1)}` : ""}
-              </span>
-            )}
-          </div>
-        </div>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          {[true, false].map((isAway) => (
-            <div
-              key={isAway ? "away" : "home"}
-              style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}
-            >
-              <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0, flex: 1 }}>
-                {teamRowCell(isAway)}
-                <span
-                  style={{
-                    fontSize: 11,
-                    color: COL.textMuted,
-                    paddingLeft: 30,
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {(() => {
-                    const st = isAway ? awayStarter : homeStarter;
-                    return st.name || "TBD";
-                  })()}
-                </span>
-              </div>
-              <div style={{ minWidth: 34, textAlign: "right" }}>{rightNum(isAway)}</div>
-            </div>
-          ))}
-        </div>
-
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "auto 1fr 1fr 1fr",
-            gap: "4px 10px",
-            alignItems: "center",
-            paddingTop: 10,
-            borderTop: `1px solid ${COL.borderSoft || "#1f2a3a"}`,
-          }}
-        >
-          <span />
-          <span style={miniHdr}>Model</span>
-          <span style={miniHdr}>Market</span>
-          <span style={miniHdr}>Edge</span>
-          <span style={miniAbbr}>{awayAbbr}</span>
-          <span style={cellRight}>{modelPctCell(true)}</span>
-          <span style={cellRight}>{pctCell(marketPAway)}</span>
-          <span style={cellRight}>{edgeCell(edgeAway)}</span>
-          <span style={miniAbbr}>{homeAbbr}</span>
-          <span style={cellRight}>{modelPctCell(false)}</span>
-          <span style={cellRight}>{pctCell(marketPHome)}</span>
-          <span style={cellRight}>{edgeCell(edgeHome)}</span>
-        </div>
-
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenDetail?.(g.game_id);
-          }}
-          style={{
-            width: "100%",
-            fontSize: 12,
-            fontWeight: 600,
-            color: "rgba(234, 88, 12, 0.65)",
-            background: "transparent",
-            border: "none",
-            borderTop: `1px solid ${COL.borderSoft || "#1f2a3a"}`,
-            padding: "10px 0 2px",
-            cursor: "pointer",
-            letterSpacing: 0.2,
-          }}
-        >
-          Details →
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <>
-      <tr
-        style={baseRowStyle}
-        onClick={onRowClick}
-        onMouseEnter={onHoverOn}
-        onMouseLeave={onHoverOff}
-      >
-        <td style={{ ...rowSpan2Style, ...finishedAccent, textAlign: "left", overflow: "visible" }} rowSpan={2}>
-          {timeCell()}
-        </td>
-        <td style={{ ...topCellShared, ...GAMES_NUM_CELL }}>{scoreCell(true)}</td>
-        <td style={topCellShared}>{teamRowCell(true)}</td>
-        <td style={topCellShared}>{pitcherCell(awayStarter.name, awayStarter.status)}</td>
-        <td style={{ ...topCellShared, ...GAMES_NUM_CELL }}>{modelPctCell(true)}</td>
-        <td style={{ ...topCellShared, ...GAMES_NUM_CELL }}>{pctCell(marketPAway)}</td>
-        <td style={{ ...topCellShared, ...GAMES_NUM_CELL }}>{mlCell(awayML)}</td>
-        <td style={{ ...topCellShared, ...GAMES_NUM_CELL }}>{edgeCell(edgeAway)}</td>
-        <td style={{ ...topCellShared, ...GAMES_NUM_CELL }}>{runsCell(awayRunsPred)}</td>
-        <td style={{ ...rowSpanNumStyle }} rowSpan={2}>
-          <div style={{ display: "flex", justifyContent: "flex-end", width: "100%" }}>
-            {totalCell()}
-          </div>
-        </td>
-        <td style={{ ...rowSpanNumStyle }} rowSpan={2}>
-          <div style={{ display: "flex", justifyContent: "flex-end", width: "100%" }}>
-            {ouLineCell()}
-          </div>
-        </td>
-        <td style={{ ...rowSpan2Style, ...GAMES_REC_CELL_PAD, textAlign: "right", overflow: "visible" }} rowSpan={2}>
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "flex-end",
-              gap: 9,
-              width: "100%",
-            }}
-          >
-            {recCell()}
-            {recDetailsLink}
-          </div>
-        </td>
-      </tr>
-      <tr
-        style={baseRowStyle}
-        onClick={onRowClick}
-        onMouseEnter={onHoverOn}
-        onMouseLeave={onHoverOff}
-      >
-        <td style={{ ...bottomCellShared, ...GAMES_NUM_CELL }}>{scoreCell(false)}</td>
-        <td style={bottomCellShared}>{teamRowCell(false)}</td>
-        <td style={bottomCellShared}>{pitcherCell(homeStarter.name, homeStarter.status)}</td>
-        <td style={{ ...bottomCellShared, ...GAMES_NUM_CELL }}>{modelPctCell(false)}</td>
-        <td style={{ ...bottomCellShared, ...GAMES_NUM_CELL }}>{pctCell(marketPHome)}</td>
-        <td style={{ ...bottomCellShared, ...GAMES_NUM_CELL }}>{mlCell(homeML)}</td>
-        <td style={{ ...bottomCellShared, ...GAMES_NUM_CELL }}>{edgeCell(edgeHome)}</td>
-        <td style={{ ...bottomCellShared, ...GAMES_NUM_CELL }}>{runsCell(homeRunsPred)}</td>
-      </tr>
-    </>
-  );
-}
-
-function GameCard({ g, live, enrich, onOpenDetail, seasonYear }) {
-  const openDetail = onOpenDetail ?? (() => {});
-  const liveRow = live[g.game_id];
-  const detailed = liveRow?.status ?? g.status ?? "";
-  const abstract = liveRow?.abstractGameState ?? null;
-  const coded = liveRow?.codedGameState ?? null;
-  const mlbStatus = detailed;
-  const gameFinished = isMlbGameFinished(detailed, abstract, coded);
-  const gamePostponed = isPostponedOrCancelled(detailed, abstract);
-  const gameLive = !gameFinished && !gamePostponed && (isLiveStatus(mlbStatus) || isLiveStatus(g.status));
-  const liveMoneylines = useLiveMoneylines(g.away_team, g.home_team, gameLive);
-  const feed = useMlbGameFeed(g.game_id, gameFinished);
-  const atBat = useLiveAtBat(g.game_id, gameLive);
-  const standings = useTeamStandingsForGame(g.away_team, g.home_team, seasonYear, gameFinished);
-  const themeAway = getTeamTheme(g.away_team);
-  const themeHome = getTeamTheme(g.home_team);
-
-  const { home: morningH, away: morningA } = pickPregameMlPrices(g);
-  const preMarket = pickPregameMarketPct(g);
-
-  const homeML = morningH != null ? fmt(morningH)
-    : (preMarket.home != null ? (toAmerican(preMarket.home / 100) ?? "—") : "—");
-  const awayML = morningA != null ? fmt(morningA)
-    : (preMarket.away != null ? (toAmerican(preMarket.away / 100) ?? "—") : "—");
-
-  const mpDev = deviggedMarketPct(morningH, morningA);
-  const marketPHome = preMarket.home ?? mpDev.home;
-  const marketPAway = preMarket.away ?? mpDev.away;
-
-  const closPh = g.closing_p_home != null ? Number(g.closing_p_home) : null;
-  const deltaHomeProb = mornPh != null && closPh != null ? closPh - mornPh : null;
-  const deltaAwayProb = deltaHomeProb != null ? -deltaHomeProb : null;
-
-  const ouLineMorning = g.morning_ou_line;
-  const ouDisplay = ouLineMorning;
-
-  const homeWins = g.p_win_home > g.p_win_away;
-  const awayRunsLive = gameLive
-    ? (liveRow?.awayRuns ?? 0)
-    : (gameFinished
-      ? pickFinishedGameRuns(liveRow?.awayRuns, g.away_runs)
-      : null);
-  const homeRunsLive = gameLive
-    ? (liveRow?.homeRuns ?? 0)
-    : (gameFinished
-      ? pickFinishedGameRuns(liveRow?.homeRuns, g.home_runs)
-      : null);
-
-  let inningLabel = null;
-  if (gameLive && liveRow?.currentInning && liveRow?.inningState) {
-    inningLabel = `${liveRow.inningState} ${ordinal(liveRow.currentInning)}`;
-  }
-
-  const ouRec = computeOU(g.total_runs_pred, ouDisplay ?? ouLineMorning);
-
-  const arFinal = pickFinishedGameRuns(liveRow?.awayRuns, g.away_runs);
-  const hrFinal = pickFinishedGameRuns(liveRow?.homeRuns, g.home_runs);
-  const totalRunsActual =
-    gameFinished && arFinal != null && hrFinal != null && Number.isFinite(arFinal) && Number.isFinite(hrFinal)
-      ? arFinal + hrFinal
-      : null;
-  const ouLineForGrade = ouLineMorning ?? null;
-  const ouResult = gameFinished ? gradeOuResult(ouRec, totalRunsActual, ouLineForGrade) : null;
-
-  const e = enrich[g.game_id];
-  const awayDiv = standings?.away?.divisionLabel ?? null;
-  const homeDiv = standings?.home?.divisionLabel ?? null;
-
-  const teams = [
-    {
-      team: g.away_team,
-      sp: g.away_sp_name,
-      spEnrich: e?.away,
-      pct: g.p_win_away,
-      ml: awayML,
-      marketP: marketPAway,
-      wins: !homeWins,
-      score: awayRunsLive,
-      isHome: false,
-      mlDelta: deltaAwayProb,
-      liveMl: liveMoneylines?.away ?? null,
-    },
-    {
-      team: g.home_team,
-      sp: g.home_sp_name,
-      spEnrich: e?.home,
-      pct: g.p_win_home,
-      ml: homeML,
-      marketP: marketPHome,
-      wins: homeWins,
-      score: homeRunsLive,
-      isHome: true,
-      mlDelta: deltaHomeProb,
-      liveMl: liveMoneylines?.home ?? null,
-    },
-  ];
-
-  const firstPitchParts = formatFirstPitchParts(g.first_pitch_utc);
-  const venueLabel = liveRow?.venueName || e?.venueName || null;
-
-  return (
-    <div style={{
-      background: COL.card,
-      border: gamePostponed
-        ? "2px solid #D97706"
-        : gameFinished
-          ? `2px solid #0f172a`
-          : `1px solid ${COL.border}`,
-      borderRadius: 16,
-      marginBottom: 32,
-      overflow: "hidden",
-      boxShadow: gameFinished || gamePostponed
-        ? `0 10px 28px rgba(0,0,0,0.14), 0 0 0 1px ${themeAway.stroke}`
-        : "0 6px 22px rgba(15,23,42,0.1), 0 1px 3px rgba(15,23,42,0.05)",
-    }}>
-      {gamePostponed && (
-        <div style={{
-          padding: "8px 16px",
-          background: "#F59E0B",
-          textAlign: "center",
-          borderBottom: "1px solid #D97706",
-        }}>
-          <span style={{
-            fontSize: 11,
-            fontWeight: 800,
-            color: "#FFFFFF",
-            letterSpacing: "0.16em",
-          }}>
-            POSTPONED
+        <span className="gm-team">{row.teams.map(t=><span key={t.side}>
+          <Logo team={t.name} size={31}/><span><b>{t.name}</b> <small className="gm-record">{t.record}</small><small>{t.starter}</small></span>
+        </span>)}</span>
+        <span className="gm-score">{row.teams.map((t,i)=><span key={t.side} data-winner={row.actual!=null && t.score>row.teams[1-i].score}>{t.score??"—"}</span>)}</span>
+        {compact&&mode==="Overview"?<>
+          <span className="gm-matrix">
+            <span><small>Team</small>{row.teams.map(t=><b key={t.side}>{teamAbbr(t.name)}</b>)}</span>
+            {cols.slice(0,4).map(c=><span key={c}><small>{c}</small>{boardCell(row,c,mode)}</span>)}
           </span>
-        </div>
-      )}
-      {gameFinished && !gamePostponed && (
-        <>
-          <GameFinalScoreboardCard
-            awayTeamName={g.away_team}
-            homeTeamName={g.home_team}
-            awayAbbr={teamAbbr(g.away_team)}
-            homeAbbr={teamAbbr(g.home_team)}
-            awayRuns={arFinal}
-            homeRuns={hrFinal}
-            awayRec={liveRow?.awayRecord ?? null}
-            homeRec={liveRow?.homeRecord ?? null}
-            awayDiv={awayDiv}
-            homeDiv={homeDiv}
-            feed={feed}
-            themeAway={themeAway}
-            themeHome={themeHome}
-            marginBottom={10}
-          />
-          {mlbStatus && String(mlbStatus).toLowerCase().includes("completed early") && (
-            <div style={{
-              fontSize: 10,
-              fontWeight: 600,
-              color: COL.textSecondary,
-              textAlign: "center",
-              padding: "4px 12px 8px",
-              letterSpacing: "0.04em",
-            }}
-            >
-              {mlbStatus}
-            </div>
-          )}
-        </>
-      )}
-      {gameLive && (
-        <div style={{
-          padding: "12px 14px",
-          background: "linear-gradient(180deg, rgba(220,38,38,0.1) 0%, rgba(220,38,38,0.04) 100%)",
-          borderBottom: "1px solid rgba(220,38,38,0.22)",
-        }}
-        >
-          <div style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 10,
-            flexWrap: "wrap",
-          }}
-          >
-            <span style={{
-              fontSize: 11,
-              fontWeight: 900,
-              color: "#fff",
-              background: COL.negative,
-              padding: "3px 10px",
-              borderRadius: 999,
-              letterSpacing: "0.14em",
-              boxShadow: "0 2px 6px rgba(220,38,38,0.35)",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 5,
-            }}
-            >
-              <span style={{
-                width: 6,
-                height: 6,
-                borderRadius: 999,
-                background: COL.card,
-                boxShadow: "0 0 0 2px rgba(255,255,255,0.4)",
-                display: "inline-block",
-              }}
-              />
-              LIVE
-            </span>
-            <div style={{ display: "flex", alignItems: "center", gap: 14, flex: 1, justifyContent: "center", minWidth: 0 }}>
-              <Logo team={g.away_team} size={32} />
-              <span style={{
-                fontSize: 30,
-                fontWeight: 900,
-                color: COL.text,
-                fontVariantNumeric: "tabular-nums",
-                letterSpacing: "-0.02em",
-                lineHeight: 1,
-              }}
-              >{awayRunsLive ?? "—"}</span>
-              <span style={{ color: COL.textMuted, fontWeight: 700, fontSize: 20 }}>—</span>
-              <span style={{
-                fontSize: 30,
-                fontWeight: 900,
-                color: COL.text,
-                fontVariantNumeric: "tabular-nums",
-                letterSpacing: "-0.02em",
-                lineHeight: 1,
-              }}
-              >{homeRunsLive ?? "—"}</span>
-              <Logo team={g.home_team} size={32} />
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", flexShrink: 0, fontSize: 11, lineHeight: 1.3, minWidth: 100 }}>
-              {inningLabel && (
-                <span style={{ fontWeight: 800, color: COL.text, fontSize: 13 }}>{inningLabel}</span>
-              )}
-              {venueLabel && (
-                <span style={{ color: COL.textSecondary, fontWeight: 600, marginTop: 2 }}>
-                  📍 {venueLabel}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {liveRow && (
-            <div style={{
-              marginTop: 10,
-              paddingTop: 10,
-              borderTop: "1px solid rgba(220,38,38,0.18)",
-              display: "flex",
-              alignItems: "stretch",
-              gap: 12,
-              flexWrap: "wrap",
-            }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 10, flex: 1, minWidth: 220 }}>
-                {(atBat?.pitches?.length > 0 || atBat?.batter) ? (
-                  <StrikeZone
-                    pitches={atBat?.pitches || []}
-                    zoneTop={atBat?.pitches?.find((p) => p.zoneTop != null)?.zoneTop}
-                    zoneBottom={atBat?.pitches?.find((p) => p.zoneBottom != null)?.zoneBottom}
-                    batSide={atBat?.batSide || null}
-                  />
-                ) : null}
-                <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0, flex: 1 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <BaseDiamond
-                      onFirst={!!liveRow.onFirst}
-                      onSecond={!!liveRow.onSecond}
-                      onThird={!!liveRow.onThird}
-                    />
-                    <div style={{
-                      background: CSS_CARD,
-                      border: "1px solid rgba(220,38,38,0.25)",
-                      borderRadius: 8,
-                      padding: "4px 10px",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 10,
-                      boxShadow: "0 1px 3px rgba(15,23,42,0.04)",
-                    }}
-                    >
-                      <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
-                        <span style={{ fontSize: 8, fontWeight: 800, color: COL.textMuted, letterSpacing: "0.08em" }}>COUNT</span>
-                        <span style={{ fontSize: 16, fontWeight: 900, color: COL.text, fontVariantNumeric: "tabular-nums", lineHeight: 1.1 }}>
-                          {formatPitchCount(liveRow.balls, liveRow.strikes)}
-                        </span>
-                      </div>
-                      <div style={{ width: 1, alignSelf: "stretch", background: COL.border }} />
-                      <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
-                        <span style={{ fontSize: 8, fontWeight: 800, color: COL.textMuted, letterSpacing: "0.08em" }}>OUTS</span>
-                        <span style={{ fontSize: 16, fontWeight: 900, color: COL.text, fontVariantNumeric: "tabular-nums", lineHeight: 1.1 }}>
-                          {liveRow.outs ?? "—"}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                  <div style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 4,
-                    fontSize: 12,
-                    lineHeight: 1.3,
-                  }}
-                  >
-                    <div style={{ color: COL.text }}>
-                      <span style={{ fontSize: 9, fontWeight: 800, color: COL.textMuted, letterSpacing: "0.08em", marginRight: 6 }}>AT BAT</span>
-                      <span style={{ fontWeight: 800 }}>{liveRow.batterName ?? atBat?.batter ?? "—"}</span>
-                      {atBat?.batSide && (
-                        <span style={{ color: COL.textMuted, fontWeight: 700, marginLeft: 6, fontSize: 10 }}>({atBat.batSide}HB)</span>
-                      )}
-                    </div>
-                    <div style={{ color: COL.text }}>
-                      <span style={{ fontSize: 9, fontWeight: 800, color: COL.textMuted, letterSpacing: "0.08em", marginRight: 6 }}>PITCHING</span>
-                      <span style={{ fontWeight: 800 }}>{liveRow.pitcherName ?? atBat?.pitcher ?? "—"}</span>
-                      {atBat?.pitchHand && (
-                        <span style={{ color: COL.textMuted, fontWeight: 700, marginLeft: 6, fontSize: 10 }}>({atBat.pitchHand}HP)</span>
-                      )}
-                    </div>
-                    {atBat?.pitches?.length > 0 && (() => {
-                      const last = atBat.pitches[atBat.pitches.length - 1];
-                      const parts = [];
-                      if (last.pitchNumber != null) parts.push(`#${last.pitchNumber}`);
-                      if (last.typeDesc) parts.push(last.typeDesc);
-                      if (last.startSpeed != null) parts.push(`${Math.round(last.startSpeed)} mph`);
-                      if (last.callDesc) parts.push(last.callDesc);
-                      if (!parts.length) return null;
-                      return (
-                        <div style={{ color: COL.textSecondary, fontSize: 11 }}>
-                          <span style={{ fontSize: 9, fontWeight: 800, color: COL.textMuted, letterSpacing: "0.08em", marginRight: 6 }}>LAST PITCH</span>
-                          <span style={{ fontWeight: 700, color: COL.text }}>{parts.join(" · ")}</span>
-                        </div>
-                      );
-                    })()}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {firstPitchParts && !gameFinished && !gameLive && !gamePostponed && (
-        <div style={{
-          padding: "10px 16px 8px",
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: 10,
-          flexWrap: "wrap",
-          borderBottom: `1px solid ${COL.border}`,
-        }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <span style={{ fontSize: 10, color: COL.textMuted, fontWeight: 700, letterSpacing: "0.08em" }}>⚾ FIRST PITCH</span>
-            <span style={{ fontSize: 11, color: COL.text }}>
-              <span style={{ fontWeight: 800, color: "#1e3a5f" }}>{firstPitchParts.et} ET</span>
-              <span style={{ color: COL.textMuted, margin: "0 5px", fontWeight: 500 }}>/</span>
-              <span style={{ fontWeight: 800, color: "#1e3a5f" }}>{firstPitchParts.pt} PT</span>
-            </span>
-          </div>
-          {venueLabel && (
-            <span style={{ fontSize: 11, color: COL.textSecondary, fontWeight: 700 }}>📍 {venueLabel}</span>
-          )}
-        </div>
-      )}
-
-      {gameLive && (
-        <div style={{ padding: "3px 12px 5px", fontSize: 9, color: COL.textMuted, lineHeight: 1.35 }}>
-          Model P and market P are pre–first pitch. Odds are pregame (closing). Live shows current book moneylines.
-        </div>
-      )}
-
-      <div style={{ padding: "10px 12px 8px" }}>
-        {teams.map((r, i) => {
-          const th = i === 0 ? themeAway : themeHome;
-          const rec = i === 0 ? liveRow?.awayRecord : liveRow?.homeRecord;
-          return (
-            <div
-              key={i}
-              style={{
-                marginBottom: i === 0 ? 8 : 0,
-              }}
-            >
-              <div style={{
-                borderRadius: 10,
-                border: `1px solid ${COL.border}`,
-                background: COL.card,
-                boxShadow: `0 2px 10px rgba(15,23,42,0.07), 0 0 0 1px ${th.stroke}`,
-                overflow: "hidden",
-              }}
-              >
-                <div style={{ height: 3, background: th.primary }} />
-                <div style={{
-                  padding: "8px 12px",
-                  background: `linear-gradient(90deg, ${th.primary} 0%, ${th.soft} 65%, ${CSS_CARD} 100%)`,
-                  borderBottom: `1px solid ${th.stroke}`,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                }}
-                >
-                  <div style={{
-                    width: 32,
-                    height: 32,
-                    borderRadius: 999,
-                    background: CSS_CARD,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    boxShadow: `0 1px 3px rgba(15,23,42,0.18), 0 0 0 2px rgba(255,255,255,0.9)`,
-                    flexShrink: 0,
-                  }}
-                  >
-                    <Logo team={r.team} size={24} />
-                  </div>
-                  <div style={{ minWidth: 0, flex: 1, display: "flex", alignItems: "baseline", gap: 8, lineHeight: 1.1 }}>
-                    <span style={{
-                      fontSize: 9,
-                      fontWeight: 900,
-                      color: th.onPrimary,
-                      background: "rgba(255,255,255,0.25)",
-                      padding: "2px 6px",
-                      borderRadius: 4,
-                      letterSpacing: "0.1em",
-                      flexShrink: 0,
-                    }}
-                    >{i === 0 ? "AWAY" : "HOME"}
-                    </span>
-                    <span style={{
-                      fontSize: 14,
-                      fontWeight: 900,
-                      color: th.onPrimary,
-                      letterSpacing: "-0.01em",
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      minWidth: 0,
-                      textShadow: "0 1px 2px rgba(0,0,0,0.15)",
-                    }}
-                    >{r.team}</span>
-                  </div>
-                  {rec != null && (
-                    <span style={{
-                      fontSize: 11,
-                      fontWeight: 900,
-                      color: th.primary,
-                      background: CSS_CARD,
-                      padding: "3px 10px",
-                      borderRadius: 999,
-                      letterSpacing: "0.04em",
-                      fontVariantNumeric: "tabular-nums",
-                      boxShadow: `0 1px 3px rgba(15,23,42,0.18)`,
-                      whiteSpace: "nowrap",
-                      border: `1px solid ${th.stroke}`,
-                    }}
-                    >{rec}</span>
-                  )}
-                </div>
-                <div style={{
-                  display: "grid",
-                  gridTemplateColumns: "minmax(0, 1.1fr) minmax(0, 1fr)",
-                  gap: 8,
-                  padding: 8,
-                  alignItems: "start",
-                }}
-                >
-                  <PitcherStarterCard
-                    spName={r.spEnrich?.spName || r.sp}
-                    stats={r.spEnrich?.stats}
-                    theme={th}
-                    spStatus={r.spEnrich?.spStatus}
-                  />
-                  <TeamMetricsColumns
-                    r={r}
-                    teamIndex={i}
-                    gameLive={gameLive}
-                    gameFinished={gameFinished}
-                    awayRunsLive={awayRunsLive}
-                    homeRunsLive={homeRunsLive}
-                    theme={th}
-                  />
-                </div>
-              </div>
-            </div>
-          );
-        })}
-
-        {!gamePostponed && (
-          <div style={{
-            marginTop: 8,
-            paddingTop: 10,
-            borderTop: `1px solid ${COL.border}`,
-          }}
-          >
-              <div style={{
-                fontSize: 11,
-                fontWeight: 700,
-                color: COL.textMuted,
-                letterSpacing: "0.1em",
-                textTransform: "uppercase",
-                marginBottom: 8,
-                textAlign: "left",
-              }}
-              >
-                Game projection
-              </div>
-              <div style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-                gap: 8,
-                alignItems: "stretch",
-              }}
-              >
-                <div style={GP_STAT_WRAP}>
-                  <div style={GP_STAT_HEADER}>Pred runs</div>
-                  <div style={{ ...GP_STAT_BODY, alignItems: "stretch" }}>
-                    <PredRunsBars
-                      awayTeam={g.away_team}
-                      homeTeam={g.home_team}
-                      awayPred={g.away_runs_pred}
-                      homePred={g.home_runs_pred}
-                    />
-                  </div>
-                </div>
-                <div style={GP_STAT_WRAP}>
-                  <div style={GP_STAT_HEADER}>Total</div>
-                  <div style={GP_STAT_BODY}>
-                    <div style={{ fontSize: 18, color: COL.model, fontWeight: 800, lineHeight: 1.15, fontVariantNumeric: "tabular-nums", textAlign: "center", width: "100%" }}>{g.total_runs_pred ?? "—"}</div>
-                    <div style={{ fontSize: 10, fontWeight: 600, color: COL.textMuted, marginTop: 6, textAlign: "center" }}>Model total</div>
-                  </div>
-                </div>
-                <div style={GP_STAT_WRAP}>
-                  <div style={GP_STAT_HEADER}>Market line</div>
-                  <div style={GP_STAT_BODY}>
-                    <div style={{ fontSize: 18, color: COL.text, fontWeight: 800, lineHeight: 1.15, fontVariantNumeric: "tabular-nums", textAlign: "center", width: "100%" }}>
-                      {ouDisplay != null ? Number(ouDisplay).toFixed(1) : "—"}
-                    </div>
-                  </div>
-                </div>
-                <div style={GP_STAT_WRAP}>
-                  <div style={GP_STAT_HEADER}>O/U</div>
-                  <div style={GP_STAT_BODY}>
-                    <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 4, flexWrap: "wrap" }}>
-                      {ouRec === "over" ? <Pill color="green">Over</Pill>
-                        : ouRec === "under" ? <Pill color="red">Under</Pill>
-                          : ouRec === "push" ? <Pill color="gray">Do Not Bet</Pill>
-                            : <Pill color="gray">—</Pill>}
-                      {gameFinished && ouResult != null && ouRec !== "push" && <OuRecommendationMark result={ouResult} />}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-        )}
-      </div>
-
-      {!gamePostponed && (
-        <div style={{
-          padding: "8px 14px 10px",
-          borderTop: `1px solid ${COL.border}`,
-          textAlign: "right",
-          background: COL.card,
-        }}
-        >
-          <button
-            type="button"
-            onClick={() => openDetail(g.game_id)}
-            style={{
-              fontSize: 11,
-              fontWeight: 600,
-              color: COL.textSecondary,
-              background: CSS_CARD,
-              border: `1px solid ${COL.border}`,
-              borderRadius: 8,
-              padding: "6px 14px",
-              cursor: "pointer",
-              transition: "background 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease",
-            }}
-            onMouseEnter={(ev) => {
-              ev.currentTarget.style.background = COL.modelTint;
-              ev.currentTarget.style.borderColor = COL.model;
-              ev.currentTarget.style.color = COL.model;
-            }}
-            onMouseLeave={(ev) => {
-              ev.currentTarget.style.background = CSS_CARD;
-              ev.currentTarget.style.borderColor = COL.border;
-              ev.currentTarget.style.color = COL.textSecondary;
-            }}
-          >
-            Show details
-          </button>
-        </div>
-      )}
-    </div>
-  );
+          <span className="gm-bottom"><span>Total / line</span>{boardCell(row,"Total / line",mode)}
+            <span>{row.signal?boardCell(row,"Signal",mode):"—"}</span>
+          </span>
+        </>:cols.map(c=><span className="gm-cell" key={c} data-field={c} data-grade={c==="Outcome"?row.outcome:undefined}>
+          <small>{c}</small>{boardCell(row,c,mode)}</span>)}
+        <span className="gm-arrow" aria-hidden="true">›</span>
+      </button>)}
+    </div>}
+    <p className="gm-note">Away team first. Paired values follow the same order. Edge is model minus market in percentage points.
+      Totals signals use the morning line and a minimum gap of {OU_LINE_GAP_THRESHOLD} runs. A dash means no signal or unavailable data.</p>
+  </div>;
 }
 
 function GameDetailRoute({ g, live, enrich, seasonYear, onBack, lastUpdatedAt, propsBatters, propsPitchers, propsLoading }) {
@@ -6964,11 +4259,11 @@ function GameDetailRoute({ g, live, enrich, seasonYear, onBack, lastUpdatedAt, p
   const abstract = liveRow?.abstractGameState ?? null;
   const coded = liveRow?.codedGameState ?? null;
   const mlbStatus = detailed;
-  const gameFinished = isMlbGameFinished(detailed, abstract, coded);
   const gamePostponed = isPostponedOrCancelled(detailed, abstract);
+  const gameFinished = !gamePostponed && isMlbGameFinished(detailed, abstract, coded);
   const gameLive = !gameFinished && !gamePostponed && (isLiveStatus(mlbStatus) || isLiveStatus(g.status));
   return (
-    <GameDetailPage
+    <GameDetailPage key={g.game_id + ":" + historyDay(g)}
       g={g}
       liveRow={liveRow}
       enrich={enrich[g.game_id]}
@@ -7005,28 +4300,29 @@ function useAccuracyData(enabled, refreshKey) {
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
-    if (!enabled) return;
-    let cancelled = false;
-    setError(null);
+  useEffect(()=>{
+    if(!enabled)return;
+    const controller=new AbortController();
+    let timer;
+    async function load(){
+      try {
+        const response=await fetch(API+"?view=accuracy",{signal:controller.signal});
+        const report=await parseAccuracyResponse(response);
+        if(!report?.headline)throw new Error("Missing performance report");
+        if(!controller.signal.aborted){setData(report);setError(null)}
+      } catch(err){
+        if(!controller.signal.aborted)setError(String(err?.message||err));
+      } finally {
+        if(!controller.signal.aborted){
+          setLoading(false);
+          timer=setTimeout(load,ACCURACY_POLL_MS);
+        }
+      }
+    }
     setLoading(true);
-    fetch(`${API}?view=accuracy`)
-      .then((r) => parseAccuracyResponse(r))
-      .then((j) => { if (!cancelled) { setData(j); setLoading(false); } })
-      .catch((e) => { if (!cancelled) { setError(String(e?.message || e)); setLoading(false); } });
-    return () => { cancelled = true; };
-  }, [enabled, refreshKey]);
-
-  useEffect(() => {
-    if (!enabled) return;
-    const id = setInterval(() => {
-      fetch(`${API}?view=accuracy`)
-        .then((r) => parseAccuracyResponse(r))
-        .then((j) => { setData(j); })
-        .catch((e) => { setError(String(e?.message || e)); });
-    }, ACCURACY_POLL_MS);
-    return () => clearInterval(id);
-  }, [enabled, refreshKey]);
+    load();
+    return ()=>{controller.abort();clearTimeout(timer)};
+  },[enabled,refreshKey]);
 
   return { data, error, loading };
 }
@@ -7146,1384 +4442,187 @@ function useTransactionsData(enabled, date, days, refreshKey) {
   return { data, error, loading };
 }
 
-const EDGE_CARD_BG = "#0D1420";
-const EDGE_CARD_BORDER = "#1F2937";
+const EDGE_CARD_BG = COL.card;
+const EDGE_CARD_BORDER = COL.border;
 
-const EDGE_TYPE_STYLE = {
-  ml: { bg: "rgba(59,130,246,0.15)", color: "#60A5FA", label: "ML" },
-  total: { bg: "rgba(139,92,246,0.15)", color: "#A78BFA", label: "O/U" },
-  k: { bg: "rgba(245,158,11,0.15)", color: COL.model, label: "K" },
-  prop: { bg: "rgba(245,158,11,0.15)", color: COL.model, label: "PROP" },
-};
-
-function EdgeTypePill({ type, subtype }) {
-  const s = EDGE_TYPE_STYLE[type] || EDGE_TYPE_STYLE.prop;
-  const label = type === "prop" && subtype ? subtype : s.label;
-  return (
-    <span style={{
-      fontSize: 10,
-      fontWeight: 800,
-      letterSpacing: "0.08em",
-      padding: "3px 8px",
-      borderRadius: 6,
-      background: s.bg,
-      color: s.color,
-      flexShrink: 0,
-    }}>
-      {label}
-    </span>
-  );
-}
-
-function EdgeCardSkeleton() {
-  return (
-    <div
-      className="trends-skeleton-row"
-      style={{
-        display: "grid",
-        gridTemplateColumns: "36px auto 1fr auto",
-        gap: 14,
-        alignItems: "center",
-        background: EDGE_CARD_BG,
-        border: `1px solid ${EDGE_CARD_BORDER}`,
-        borderRadius: 12,
-        padding: "14px 16px",
-      }}
-    >
-      <div style={{ height: 28, background: "#1F2937", borderRadius: 6 }} />
-      <div style={{ width: 36, height: 22, background: "#1F2937", borderRadius: 6 }} />
-      <div>
-        <div style={{ height: 14, background: "#1F2937", borderRadius: 4, marginBottom: 8, width: "70%" }} />
-        <div style={{ height: 12, background: "#1F2937", borderRadius: 4, width: "55%" }} />
-      </div>
-      <div style={{ width: 80, height: 32, background: "#1F2937", borderRadius: 6 }} />
+const blankEdges={q:"",min:"",low:"",high:"",status:""};
+function TopEdgesPanel({enabled,date,refreshKey,games,live}) {
+  const {data,error,loading}=useEdgesData(enabled,date,refreshKey);
+  const [market,choose]=useState("market");
+  const [f,set]=useState(blankEdges);
+  const bind=k=>({value:f[k],onChange:event=>set({...f,[k]:event.target.value})});
+  const index=new Map(games.filter(g=>!g.game_date || g.game_date===date).map(g=>{
+    const r=gameView(g,live?.[g.game_id]);
+    return [String(g.game_id),{state:r.state,status:r.status,actual:r.actual,
+      away_team:g.away_team,home_team:g.home_team,away:r.teams[0].score,home:r.teams[1].score,
+      abbr:r.teams.map(t=>teamAbbr(t.name)).join(" ")}];
+  }));
+  const edges=rankedEdges(data?.edges||[],market);
+  const rows=edges.map(e=>edgeRow(e,index.get(String(e.game_id)))).filter(r=>matchesEdge(r,f));
+  const gaps=rows.filter(r=>r.gap!=null).map(r=>Math.abs(r.gap));
+  const graded=rows.filter(r=>r.grade);
+  const priced=graded.filter(r=>r.units!=null);
+  const unit=rows[0]?.unit;
+  const playerView=!["market","ml","total"].includes(market);
+  const ml=market==="ml", mixed=market==="market";
+  const value=(n,pct)=>displayNum(n,pct?1:2,pct?"%":"");
+  const summary=(label,v)=><div><small>{label}</small><strong>{v}</strong></div>;
+  const field=(label,v)=><div><small>{label}</small>{v}</div>;
+  const changeMarket=key=>{choose(key);set({...f,min:"",low:"",high:""})};
+  if(loading&&!data)return <p role="status">Loading top edges…</p>;
+  return <section className="eb">
+    <div className="hc-title"><h1>Top Edges</h1><span>{new Date(date+"T12:00:00Z").toLocaleDateString("en-US",{dateStyle:"long",timeZone:"UTC"})}</span></div>
+    {error && <p role="alert">{data?"Refresh failed. Showing the last available rankings.":"Rankings unavailable. Try refreshing the slate."}</p>}
+    <label className="eb-mobile">Market
+      <select value={market} onChange={e=>changeMarket(e.target.value)}>
+        {Object.entries(markets).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+      </select>
+    </label>
+    <div className="eb-tabs" role="group" aria-label="Edge markets">
+      {Object.entries(markets).map(([key,label])=><button key={key} aria-pressed={market===key}
+        onClick={()=>changeMarket(key)}>{label}</button>)}
     </div>
-  );
-}
-
-function TopEdgesPanel({ enabled, date, refreshKey }) {
-  const isMobile = useIsMobile();
-  const { data, error, loading } = useEdgesData(enabled, date, refreshKey);
-  const [filter, setFilter] = useState("all");
-
-  const headerDateLabel = new Date(`${date}T12:00:00`).toLocaleDateString("en-US", {
-    timeZone: "America/Los_Angeles",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
-
-  const chips = [
-    { id: "all", label: "All" },
-    { id: "ml", label: "Moneyline" },
-    { id: "total", label: "Totals" },
-    { id: "k", label: "Pitcher K" },
-    { id: "walks", label: "Walks" },
-    { id: "hits", label: "Hits" },
-    { id: "er", label: "ER" },
-    { id: "prop", label: "Batter props" },
-  ];
-
-  if (loading && !data) {
-    return (
-      <div style={pageShellStyle(920, { top: 12, horizontal: isMobile ? -12 : 0 })}>
-        <h1 style={{ fontFamily: FONT_DISPLAY, fontSize: 42, fontWeight: 400, color: COL.model, margin: "0 0 8px", letterSpacing: "0.04em", lineHeight: 1 }}>
-          Top Edges
-        </h1>
-        <p style={{ margin: "0 0 24px", fontSize: 14, lineHeight: 1.6, color: "#9CA3AF", maxWidth: 560 }}>
-          Where the model diverges most from the market line or league baselines. Not raw probabilities — actual disagreements worth a look.
-        </p>
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {[0, 1, 2, 3, 4, 5].map((i) => (
-            <EdgeCardSkeleton key={i} />
-          ))}
+    <div className="eb-stats hc-panel" aria-live="polite">
+      {summary("Showing",rows.length+" of "+edges.length)}
+      {mixed ? <>
+        {summary("Moneylines",rows.filter(r=>r.e.type==="ml").length)}
+        {summary("Totals",rows.filter(r=>r.e.type==="total").length)}
+        {summary("Pitcher props",rows.filter(r=>r.e.player_id!=null && !["ml","total"].includes(r.e.type)).length)}
+      </> : <>
+        {summary("Largest gap",gaps.length?Math.max(...gaps).toFixed(2)+" "+unit:"—")}
+        {summary("Average gap",gaps.length?(gaps.reduce((a,b)=>a+b,0)/gaps.length).toFixed(2)+" "+unit:"—")}
+      </>}
+      {(mixed||ml||market==="total")&&summary("Wins · losses · pushes",graded.length?["hit","miss","push"].map(k=>graded.filter(r=>r.grade===k).length).join(" · "):"—")}
+      {ml&&summary("Net units · "+priced.length+" priced finals",priced.length?signedText(priced.reduce((a,r)=>a+r.units,0),2):"—")}
+    </div>
+    <div className="eb-controls">
+      <input type="search" aria-label="Team or player" placeholder="Team or player" {...bind("q")}/>
+      <select aria-label="Game status" {...bind("status")}><option value="">All statuses</option>
+        {Object.entries(statusLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
+      {!mixed&&<input type="number" min="0" step="any" aria-label="Minimum absolute gap" placeholder={"Min gap "+(unit||"")} {...bind("min")}/>}
+      {ml&&["low","high"].map((k,i)=><input key={k} type="number" aria-label={i?"Maximum odds":"Minimum odds"} placeholder={i?"Max odds":"Min odds"} {...bind(k)}/>)}
+      <button onClick={()=>set(blankEdges)}>Reset filters</button>
+      <details><summary>How rankings work</summary>
+        <p>Ranks follow the daily model order and renumber after filtering. Gaps show model minus comparison. Filters and averages use absolute gaps within one market. Moneylines use percentage points (pp), totals use runs, and pitcher props compare expected counts with posted lines. Batter baselines compare historical rates.</p>
+        <p>EV is expected profit per unit as a percentage, using the model probability and recorded American odds. Net units assume one unit per priced final, with pushes returning zero profit. Only matched final moneylines and totals are graded. A dash means unavailable or ungraded.</p>
+      </details>
+    </div>
+    {!rows.length ? <p className="hc-panel eb-empty">{error&&!data?"No rankings loaded.":edges.length?"No matches. Reset filters to see the full list.":"No qualifying entries for this market on "+date+"."}</p> :
+      <div className="hc-panel eb-list">
+        <div className="eb-head" aria-hidden="true">
+          <span>{playerView?"Rank · Player":"Rank · Selection"}</span><span>{playerView && market!=="prop"?"Expected":"Model"}</span>
+          <span>{mixed?"Market / line":ml?"Market":market==="prop"?"Baseline":"Line"}</span>
+          <span>Gap</span>{(mixed||ml)&&<span>Odds / EV</span>}<span>{playerView?"Event":"Result"}</span>
         </div>
-      </div>
-    );
-  }
-  if (error && !data) {
-    return (
-      <div style={{ maxWidth: 640, margin: "24px auto", padding: 16, background: COL.card, border: `1px solid ${COL.border}`, borderRadius: 12, color: COL.textSecondary, fontSize: 13 }}>
-        Could not load edges: {error}
-      </div>
-    );
-  }
-
-  const edges = (data?.edges || []).filter((e) => filter === "all" || e.type === filter);
-  const edgeSubtitle = (e) => {
-    const isPlayerEdge = e.player_id != null && e.team_name;
-    return isPlayerEdge ? `${e.team_name} · ${e.detail || ""}` : e.detail;
-  };
-  const edgeRateHover = (e) => {
-    if (!e.rate_detail || !["k", "walks", "hits", "er"].includes(e.type)) return undefined;
-    return e.rate_detail;
-  };
-
-  return (
-    <div style={pageShellStyle(920, { top: 12, horizontal: isMobile ? -12 : 0 })}>
-      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, flexWrap: "wrap", marginBottom: 18 }}>
-        <div>
-          <h1 style={{ fontFamily: FONT_DISPLAY, fontSize: 42, fontWeight: 400, color: COL.model, margin: "0 0 8px", letterSpacing: "0.04em", lineHeight: 1 }}>
-            Top Edges
-          </h1>
-          <p style={{ margin: 0, fontSize: 14, lineHeight: 1.6, color: "#9CA3AF", maxWidth: 560 }}>
-            Where the model diverges most from the market line or league baselines. Not raw probabilities — actual disagreements worth a look.
-          </p>
-        </div>
-        <div style={{ fontFamily: FONT_MONO, fontSize: 13, color: "#6B7280", flexShrink: 0, paddingTop: 8 }}>
-          {headerDateLabel}
-        </div>
-      </div>
-
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
-        {chips.map((c) => {
-          const active = filter === c.id;
-          return (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => setFilter(c.id)}
-              style={{
-                fontFamily: "inherit",
-                fontSize: 12,
-                fontWeight: 700,
-                padding: "6px 14px",
-                borderRadius: 999,
-                border: `1px solid ${active ? COL.model : COL.border}`,
-                background: active ? "rgba(245,158,11,0.12)" : COL.card,
-                color: active ? COL.model : "#9CA3AF",
-                cursor: "pointer",
-              }}
-            >
-              {c.label}
-            </button>
-          );
+        {rows.map((r,i)=>{
+          const {e,game}=r;
+          const pitcher=!r.pct&&e.type!=="total";
+          const matchup=game?teamAbbr(game.away_team)+" @ "+teamAbbr(game.home_team):r.context;
+          return <article key={e.type+"-"+e.rank+"-"+e.title}>
+            <div className="eb-pick"><span>{i+1}</span>
+              <div className="eb-mark">{r.team?<Logo team={r.team} size={32}/>:
+                game?<><Logo team={game.away_team} size={22}/><Logo team={game.home_team} size={22}/></>:null}</div>
+              <div><small>{r.player && r.team ? teamAbbr(r.team) : markets[e.type]}{matchup && (game || !r.player)?" · "+matchup:""}</small>
+                <strong>{r.player||r.pick}{r.player && !playerView && " · "+r.event}</strong>
+                <small>{game?.status||""}{game?.actual!=null&&
+                  " · "+teamAbbr(game.away_team)+" "+game.away+"–"+game.home+" "+teamAbbr(game.home_team)}{pitcher&&e.model_prob_pct!=null?" · "+pctText(e.model_prob_pct)+" model probability":""}</small>
+                {(e.detail||e.rate_detail)&&<details><summary>Details</summary>{[e.detail,e.rate_detail].filter(Boolean).join(" · ")}</details>}
+              </div>
+            </div>
+            {field(pitcher?"Expected":"Model",<b className="gm-blue">{value(r.model,r.pct)}</b>)}
+            {field(r.pct?(e.type==="prop"?"Baseline":"Market"):"Line",value(r.line,r.pct))}
+            {field("Gap",<b>{r.gap==null?"—":signedText(r.gap,r.pct?1:2)+" "+r.unit}</b>)}
+            {(mixed||ml)&&field("Odds / EV",r.odds==null?"—":<>{signedText(r.odds,0)}<small>{r.ev==null?"—":signedText(r.ev)+"%"}</small></>)}
+            {playerView?field("Event",<b>{r.event}</b>):field("Result",r.grade?<><Grade value={r.grade}/>{e.type==="total"&&<small>{game.actual} runs</small>}{r.units!=null&&<small>{signedText(r.units,2)} u</small>}</>:"—")}
+          </article>;
         })}
-      </div>
+      </div>}
+    <p className="gm-note">Past performance does not predict future results. Please wager responsibly.</p>
+  </section>;
+}
 
-      {edges.length === 0 ? (
-        <div style={{ color: COL.textMuted, fontSize: 14, textAlign: "center", padding: "32px 0" }}>
-          No edges above threshold for this filter today.
-        </div>
-      ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {edges.map((e) => {
-            const edgeColor = e.direction === "under" ? "#60A5FA" : COL.positive;
+function TrendBoardCard({metric,rows,chart,expanded,toggle,onGoToEdges}) {
+  const {id,title,period,field}=metric;
+  const edges=id==="model_edges";
+  const bars=chart&&field;
+  return <section className="hc-panel tr-card">
+    <header><div><h2>{title}</h2><small>{period}</small></div>
+      {edges?<button onClick={onGoToEdges}>Top Edges →</button>:rows.length>4 &&
+        <button aria-expanded={expanded} aria-label={(expanded?"Collapse ":"Show all ")+title} onClick={toggle}>
+          {expanded?"Show less":"All "+rows.length+" ↓"}</button>}
+    </header>
+    {(expanded?rows:rows.slice(0,4)).map(({r,rank,name,team,value,meta,width})=>
+      <div className="tr-row" key={rank+"-"+name}>
+        <span className="tr-rank">{rank}</span>
+        {team&&team!=="—"&&<Logo team={team} size={26}/>}
+        <div className="tr-person"><strong>{name}</strong>{meta&&<small>{meta}</small>}</div>
+        {bars&&width!=null&&<span className="tr-track" aria-hidden="true"><i style={{width:width+"%"}}/></span>}
+        {edges?<div className="tr-quote">
+          <b>{r.stat_value||"—"}</b><small>{r.edge_label} {r.edge_value??"—"}</small>
+          {r.grade&&<Grade value={r.grade}/>}
+        </div>:field?<b className="tr-value">{value}</b>:
+          <b className="tr-value">{r.direction==="up"?"↑ ":r.direction==="down"?"↓ ":""}{r.magnitude??"—"}</b>}
+      </div>)}
+  </section>;
+}
 
-            if (isMobile) {
-              return (
-                <div
-                  key={`${e.type}-${e.rank}-${e.title}`}
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 10,
-                    background: EDGE_CARD_BG,
-                    border: `1px solid ${EDGE_CARD_BORDER}`,
-                    borderRadius: 12,
-                    padding: "14px 16px",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <span style={{ fontFamily: FONT_DISPLAY, fontSize: 22, color: "#4B5563", lineHeight: 1 }}>{e.rank}</span>
-                    <EdgeTypePill type={e.type} subtype={e.subtype} />
-                  </div>
-                  <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
-                    {e.player_id != null && e.team_name ? <Logo team={e.team_name} size={24} /> : null}
-                    <span style={{
-                      fontSize: 16,
-                      fontWeight: 800,
-                      color: CSS_TEXT,
-                      lineHeight: 1.3,
-                      whiteSpace: "normal",
-                      wordBreak: "break-word",
-                    }}
-                    >
-                      {e.title}
-                    </span>
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 12,
-                      color: "#6B7280",
-                      lineHeight: 1.35,
-                      display: "-webkit-box",
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: "vertical",
-                      overflow: "hidden",
-                    }}
-                    title={edgeRateHover(e)}
-                  >
-                    {edgeSubtitle(e)}
-                  </div>
-                  <div style={{ display: "flex", gap: 28, alignItems: "center" }}>
-                    <div>
-                      <div style={{ fontSize: 9, fontWeight: 800, color: "#6B7280", letterSpacing: "0.08em" }}>{e.stat_label}</div>
-                      <div style={{ fontFamily: FONT_MONO, fontSize: 15, fontWeight: 700, color: CSS_TEXT }}>{e.stat_value}</div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 9, fontWeight: 800, color: "#6B7280", letterSpacing: "0.08em" }}>{e.edge_label}</div>
-                      <div style={{ fontFamily: FONT_MONO, fontSize: 15, fontWeight: 800, color: edgeColor }}>{e.edge_value}</div>
-                    </div>
-                  </div>
-                </div>
-              );
-            }
-
-            return (
-            <div
-              key={`${e.type}-${e.rank}-${e.title}`}
-              style={{
-                display: "grid",
-                gridTemplateColumns: "36px auto 1fr auto",
-                gap: 10,
-                alignItems: "center",
-                background: EDGE_CARD_BG,
-                border: `1px solid ${EDGE_CARD_BORDER}`,
-                borderRadius: 12,
-                padding: "14px 16px",
-              }}
-            >
-              <div style={{ fontFamily: FONT_DISPLAY, fontSize: 28, color: "#4B5563", lineHeight: 1, textAlign: "center" }}>
-                {e.rank}
-              </div>
-              <EdgeTypePill type={e.type} subtype={e.subtype} />
-              <div style={{ minWidth: 0 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 15, fontWeight: 800, color: CSS_TEXT, marginBottom: 4, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                  {e.player_id != null && e.team_name ? <Logo team={e.team_name} size={24} /> : null}
-                  <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{e.title}</span>
-                </div>
-                <div
-                  style={{ fontSize: 12, color: "#6B7280", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
-                  title={edgeRateHover(e)}
-                >
-                  {edgeSubtitle(e)}
-                </div>
-              </div>
-              <div style={{ display: "flex", gap: 20, alignItems: "center", flexShrink: 0 }}>
-                <div style={{ textAlign: "right" }}>
-                  <div style={{ fontSize: 9, fontWeight: 800, color: "#6B7280", letterSpacing: "0.08em" }}>{e.stat_label}</div>
-                  <div style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 700, color: CSS_TEXT }}>{e.stat_value}</div>
-                </div>
-                <div style={{ textAlign: "right" }}>
-                  <div style={{ fontSize: 9, fontWeight: 800, color: "#6B7280", letterSpacing: "0.08em" }}>{e.edge_label}</div>
-                  <div style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 800, color: edgeColor }}>{e.edge_value}</div>
-                </div>
-              </div>
-            </div>
-            );
-          })}
-        </div>
-      )}
-
-      <p style={{ margin: "28px 0 0", fontSize: 12, color: "#6B7280", lineHeight: 1.55, textAlign: "center" }}>
-        Edges are model disagreements with the market or a player&apos;s own baseline — not standalone probability picks. Past performance does not predict future results. Please wager responsibly.
-      </p>
+function TrendsPanel({enabled,refreshKey,onGoToEdges,games=[],live={},date}){
+  const slateDate=date||pacificTodayStr();
+  const {data,error,loading}=useTrendsData(enabled,slateDate,refreshKey);
+  const fallback=!!data&&!data.model_edges;
+  const {data:edgesData}=useEdgesData(enabled&&fallback,slateDate,refreshKey);
+  const [group,setGroup]=useState("Overview");
+  const [query,setQuery]=useState("");
+  const [chart,setChart]=useState(true);
+  const [open,setOpen]=useState({});
+  if(loading&&!data)return <p role="status">Loading trends…</p>;
+  if(!data || (data.meta?.date && data.meta.date!==slateDate))
+    return <p role="alert">Trends unavailable for {slateDate}. Try refreshing the slate.</p>;
+  const edges=rankedEdges(data.model_edges??edgesData?.edges??[],"market").slice(0,3).map(r=>{
+    const game=games.find(g=>String(g.game_id)===String(r.game_id)&&(!g.game_date||g.game_date===slateDate));
+    const view=game&&gameView(game,live[game.game_id]);
+    const result=edgeRow(r,view&&{...game,state:view.state,actual:view.actual,away:view.teams[0].score,home:view.teams[1].score});
+    return {...r,grade:result.grade};
+  });
+  const cards=trendMetrics.filter(m=>group==="Overview"||group===m.group||
+    (group==="Pitching"&&m.id==="best_bullpens_last7")).map(metric=>({
+      metric,rows:trendRows(metric,metric.id==="model_edges"?edges:data[metric.id]||[],query)
+    })).filter(c=>c.rows.length);
+  return <div className="tr-board">
+    <div className="hc-title"><h1>Trends</h1><span>{new Date(slateDate+"T12:00:00Z").toLocaleDateString("en-US",{dateStyle:"long",timeZone:"UTC"})}</span></div>
+    {error&&<p role="alert">Refresh failed. Showing the last available snapshot.</p>}
+    <div className="pl-tools">
+      <div role="group" aria-label="Trend categories">{trendGroups.map(g=>
+        <button key={g} aria-pressed={group===g} onClick={()=>{setGroup(g);setOpen({})}}>{g}</button>)}</div>
+      <input type="search" aria-label="Search trend leaders" placeholder="Player or team" value={query} onChange={e=>setQuery(e.target.value)}/>
     </div>
-  );
-}
-
-function TrendCardSkeleton({ title, icon }) {
-  return (
-    <div style={{
-      background: EDGE_CARD_BG,
-      border: `1px solid ${EDGE_CARD_BORDER}`,
-      borderRadius: 12,
-      padding: "16px 18px",
-      minWidth: 0,
-    }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
-        <span style={{ color: COL.model, display: "flex" }}>{icon}</span>
-        <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.1em", color: "#9CA3AF" }}>{title}</span>
-      </div>
-      {[0, 1, 2, 3].map((i) => (
-        <div
-          key={i}
-          className="trends-skeleton-row"
-          style={{
-            height: 44,
-            background: "#1F2937",
-            borderRadius: 6,
-            marginBottom: 8,
-          }}
-        />
-      ))}
+    <div className="tr-options">
+      <span role="status">{cards.length} {cards.length===1?"ranking":"rankings"} · {query.trim()?"Original ranks retained":"Selected date"}</span>
+      {query&&<button onClick={()=>setQuery("")}>Clear search</button>}
+      {group!=="Markets"&&<button aria-pressed={chart} onClick={()=>setChart(!chart)}>{chart?"Hide bars":"Show bars"}</button>}
+      {cards.some(c=>c.rows.length>4)&&<button onClick={()=>setOpen(cards.every(c=>c.rows.length<=4||open[c.metric.id])?{}:Object.fromEntries(cards.map(c=>[c.metric.id,true])))}>
+        {cards.every(c=>c.rows.length<=4||open[c.metric.id])?"Collapse all":"Expand all"}</button>}
     </div>
-  );
+    {!cards.length?<div className="hc-panel pl-empty">{query.trim()?"No matching leaders in this category.":"No rankings available for this category on the selected date."}</div>:
+      <div className="tr-grid">{cards.map(({metric,rows})=>
+        <TrendBoardCard key={metric.id} {...{metric,rows,chart,onGoToEdges}} expanded={!!open[metric.id]}
+          toggle={()=>setOpen(prev=>({...prev,[metric.id]:!prev[metric.id]}))}/>
+      )}</div>}
+    <details className="tr-help"><summary>How to read these rankings</summary>
+      <p>Bars start at zero and scale to the largest reported value in each ranking. Longer bars mean larger values. Lower ERA is better. Search covers the published leaders only.</p>
+      <p>xwOBA estimates offensive production using quality of contact and plate appearance outcomes. PA means plate appearances. ERA is earned runs per nine innings. IP means innings pitched.</p>
+      <p>Team records use up to ten games, with run differential breaking ties. W followed by a number indicates an active winning streak. Market movement uses the selected slate’s recorded changes.</p>
+    </details>
+  </div>;
 }
 
-function TrendCard({ icon, title, rows, renderValue, allowWrap, renderNameExtra, onRowClick, wideValue = false, showTeamLogo = false }) {
-  const isMobile = useIsMobile();
-  return (
-    <div style={{
-      background: EDGE_CARD_BG,
-      border: `1px solid ${EDGE_CARD_BORDER}`,
-      borderRadius: 12,
-      padding: "16px 18px",
-      minWidth: 0,
-    }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
-        <span style={{ color: COL.model, display: "flex" }}>{icon}</span>
-        <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.1em", color: "#9CA3AF" }}>{title}</span>
-      </div>
-      {!rows?.length ? (
-        <div style={{ fontSize: 13, color: COL.textMuted }}>No data yet.</div>
-      ) : (
-        rows.map((row, i) => {
-          const clickable = typeof onRowClick === "function";
-          return (
-            <div
-              key={row.rank ?? i}
-              role={clickable ? "button" : undefined}
-              tabIndex={clickable ? 0 : undefined}
-              onClick={clickable ? () => onRowClick(row) : undefined}
-              onKeyDown={clickable ? (e) => { if (e.key === "Enter" || e.key === " ") onRowClick(row); } : undefined}
-              style={{
-                display: "grid",
-                gridTemplateColumns: isMobile
-                  ? "28px 1fr"
-                  : (wideValue ? "28px minmax(0, 1fr) minmax(152px, auto)" : "28px minmax(0, 1fr) auto"),
-                gap: 10,
-                alignItems: "center",
-                padding: "8px 0",
-                borderTop: i > 0 ? `1px solid ${EDGE_CARD_BORDER}` : "none",
-                cursor: clickable ? "pointer" : "default",
-              }}
-            >
-              <div style={{ fontFamily: FONT_DISPLAY, fontSize: 22, color: "#4B5563", lineHeight: 1 }}>{row.rank}</div>
-              <div style={{ minWidth: 0 }}>
-                <div style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  fontSize: allowWrap ? 13 : (isMobile ? 13 : 14),
-                  fontWeight: 800,
-                  color: CSS_TEXT,
-                  whiteSpace: allowWrap ? "normal" : "nowrap",
-                  overflow: allowWrap ? "visible" : "hidden",
-                  textOverflow: allowWrap ? "clip" : "ellipsis",
-                  lineHeight: 1.25,
-                }}
-                >
-                  {renderNameExtra ? renderNameExtra(row) : null}
-                  {showTeamLogo && row.team_name ? <Logo team={row.team_name} size={24} /> : null}
-                  <span style={{ minWidth: 0 }}>{row.name || row.player_name || row.pitcher_name || row.team_name || row.matchup || row.pick}</span>
-                </div>
-                <div style={{
-                  fontSize: 11,
-                  color: "#6B7280",
-                  marginTop: 2,
-                  whiteSpace: allowWrap ? "normal" : "nowrap",
-                  overflow: allowWrap ? "visible" : "hidden",
-                  textOverflow: allowWrap ? "clip" : "ellipsis",
-                  lineHeight: 1.35,
-                }}
-                >
-                  {row.meta || row.description || row.detail}
-                </div>
-                {isMobile && (
-                  <div style={{ marginTop: 4 }}>
-                    {renderValue(row)}
-                  </div>
-                )}
-              </div>
-              {!isMobile && renderValue(row)}
-            </div>
-          );
-        })
-      )}
-    </div>
-  );
-}
-
-function TeamTrendBadge({ teamName }) {
-  const theme = getTeamTheme(teamName);
-  return (
-    <div style={{
-      width: 28,
-      height: 28,
-      borderRadius: "50%",
-      background: theme.primary,
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      fontSize: 9,
-      fontWeight: 900,
-      color: "#fff",
-      flexShrink: 0,
-      letterSpacing: "0.02em",
-    }}
-    >
-      {teamAbbr(teamName)}
-    </div>
-  );
-}
-
-function mapModelEdgeTrendRow(r, i, games, live) {
-  const edgeRow = {
-    type: r.type,
-    title: r.title || r.pick_description,
-    pick_description: r.pick_description,
-    game_id: r.game_id,
-    direction: r.direction,
-    comparison_value_num: r.comparison_value_num,
-  };
-  return {
-    rank: r.rank ?? i + 1,
-    name: r.title || r.pick_description,
-    meta: r.detail || r.detail_line,
-    rate_detail: r.rate_detail || r.rate_detail_line,
-    stat_label: r.stat_label || (r.type === "total" ? "PROJ" : "MODEL"),
-    stat_value: r.stat_value ?? "—",
-    edge_label: r.edge_label || "EDGE",
-    edge: r.edge_value ?? "—",
-    game_id: r.game_id,
-    player_id: r.player_id,
-    team_id: r.team_id,
-    team_abbr: r.team_abbr,
-    team_name: r.team_name,
-    type: r.type,
-    direction: r.direction,
-    comparison_value_num: r.comparison_value_num,
-    grade: gradeModelEdge(edgeRow, games, live),
-  };
-}
-
-function TrendsPanel({ enabled, refreshKey, onGoToEdges, games = [], live = {}, date }) {
-  const isMobile = useIsMobile();
-  const slateDate = date || pacificTodayStr();
-  const { data, error, loading } = useTrendsData(enabled, slateDate, refreshKey);
-  const { data: edgesData } = useEdgesData(enabled, slateDate, refreshKey);
-
-  const modelEdges = useMemo(() => {
-    const raw = (data?.model_edges?.length > 0)
-      ? data.model_edges
-      : (edgesData?.edges || []).slice(0, 3);
-    return raw.map((r, i) => mapModelEdgeTrendRow(r, i, games, live));
-  }, [data?.model_edges, edgesData?.edges, games, live]);
-
-  const flameIcon = (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <path d="M12 22c4-3 6-6.5 6-10a6 6 0 0 0-12 0c0 3.5 2 7 6 10z" />
-    </svg>
-  );
-  const boltIcon = (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
-    </svg>
-  );
-  const trendIcon = (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <path d="M3 17l6-6 4 4 8-8" /><path d="M14 7h7v7" />
-    </svg>
-  );
-  const exchangeIcon = (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <path d="M7 7h11l-3-3M17 17H6l3 3" />
-    </svg>
-  );
-  const coldIcon = (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <path d="M12 22V2M12 2l3 3M12 2L9 5M12 22l3-3M12 22l-3-3M5 12H2M22 12h-3M7 7L5 5M19 19l-2-2M7 17l-2 2M19 5l-2 2" />
-    </svg>
-  );
-  const edgeIcon = (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <path d="M3 17l6-6 4 4 8-8" /><path d="M14 7h7v7" />
-    </svg>
-  );
-
-  const trendsGridStyle = {
-    display: "grid",
-    gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr",
-    gap: 14,
-  };
-
-  if (loading && !data) {
-    return (
-      <div style={pageShellStyle(1100, { horizontal: isMobile ? -12 : 0 })}>
-        <h1 style={{ fontFamily: FONT_DISPLAY, fontSize: 42, fontWeight: 400, color: COL.model, margin: "0 0 8px", letterSpacing: "0.04em", lineHeight: 1 }}>
-          Trends
-        </h1>
-        <p style={{ margin: "0 0 24px", fontSize: 14, lineHeight: 1.6, color: "#9CA3AF", maxWidth: 560 }}>
-          What&apos;s heating up across the league — surfaced automatically from rolling Statcast data and recent results.
-        </p>
-        <div style={trendsGridStyle}>
-          <TrendCardSkeleton title="Hottest Hitters · 14d xwOBA" icon={flameIcon} />
-          <TrendCardSkeleton title="K Leaders · Last 3 Starts" icon={boltIcon} />
-          <TrendCardSkeleton title="Teams Trending Up · 10D" icon={trendIcon} />
-          <TrendCardSkeleton title="Biggest Line Moves · Today" icon={exchangeIcon} />
-          <TrendCardSkeleton title="Struggling Starters · Last 3" icon={coldIcon} />
-          <TrendCardSkeleton title="Model Edges · Today" icon={edgeIcon} />
-        </div>
-      </div>
-    );
-  }
-  if (error && !data) {
-    return (
-      <div style={{ maxWidth: 640, margin: "24px auto", padding: 16, background: COL.card, border: `1px solid ${COL.border}`, borderRadius: 12, color: COL.textSecondary, fontSize: 13 }}>
-        Could not load trends: {error}
-      </div>
-    );
-  }
-
-  const hottest = (data?.hottest_hitters || []).map((r) => ({
-    ...r,
-    name: r.player_name,
-    meta: r.team_name || "—",
-  }));
-  const mostHr = (data?.most_hr_last10 || []).map((r) => ({
-    ...r,
-    name: r.player_name,
-    meta: r.team_name || "—",
-  }));
-  const mostHits = (data?.most_hits_last10 || []).map((r) => ({
-    ...r,
-    name: r.player_name,
-    meta: r.team_name || "—",
-  }));
-  const hittingStreaks = (data?.hitting_streaks || []).map((r) => ({
-    ...r,
-    name: r.player_name,
-    meta: r.team_name || "—",
-  }));
-  const coldBats = (data?.cold_bats_last10 || []).map((r) => ({
-    ...r,
-    name: r.player_name,
-    meta: `${r.team_name || "—"} · ${r.hits ?? 0} H`,
-  }));
-  const kLeaders = (data?.k_leaders || []).map((r) => ({
-    ...r,
-    name: r.pitcher_name,
-    meta: `${r.team_name || "—"} · ${r.k_per_start} K/start`,
-  }));
-  const bestEra = (data?.best_era_last3 || []).map((r) => ({
-    ...r,
-    name: r.pitcher_name,
-    meta: `${r.team_name || "—"} · ${r.meta || ""}`,
-  }));
-  const teams = (data?.teams_trending || []).map((r) => ({
-    ...r,
-    name: r.team_name,
-    meta: `${r.wins}-${r.losses} · ${r.run_diff > 0 ? "+" : ""}${r.run_diff} run diff`,
-    streak: r.streak,
-  }));
-  const lineMoves = (data?.line_moves || []).map((r) => ({
-    ...r,
-    name: r.matchup,
-    meta: r.description,
-    magnitude: r.magnitude,
-    direction: r.direction,
-  }));
-  const coldPitchers = (data?.cold_pitchers || []).map((r) => ({
-    ...r,
-    name: r.pitcher_name,
-    meta: `${r.team_name || "—"} · ${r.meta || ""}`,
-  }));
-  const bestBullpens = (data?.best_bullpens_last7 || []).map((r) => ({
-    ...r,
-    name: r.team_name,
-    meta: r.meta || "ERA last 7d",
-  }));
-
-  const subHeader = (label) => (
-    <div style={{
-      gridColumn: "1 / -1",
-      margin: "8px 0 -2px",
-      display: "flex",
-      alignItems: "center",
-      gap: 10,
-    }}>
-      <div style={{ width: 4, height: 18, borderRadius: 3, background: COL.model }} />
-      <div style={{ fontSize: 12, fontWeight: 900, color: COL.text, letterSpacing: "0.12em", textTransform: "uppercase" }}>{label}</div>
-      <div style={{ flex: 1, height: 1, background: EDGE_CARD_BORDER }} />
-    </div>
-  );
-
-  return (
-    <div style={pageShellStyle(1100, { horizontal: isMobile ? -12 : 0 })}>
-      <h1 style={{ fontFamily: FONT_DISPLAY, fontSize: 42, fontWeight: 400, color: COL.model, margin: "0 0 8px", letterSpacing: "0.04em", lineHeight: 1 }}>
-        Trends
-      </h1>
-      <p style={{ margin: "0 0 24px", fontSize: 14, lineHeight: 1.6, color: "#9CA3AF", maxWidth: 560 }}>
-        What&apos;s heating up across the league — surfaced automatically from rolling Statcast data and recent results.
-      </p>
-
-      <div style={trendsGridStyle}>
-        {subHeader("Hitters")}
-        <TrendCard
-          title="Hottest Hitters · 14d xwOBA"
-          icon={flameIcon}
-          rows={hottest}
-          showTeamLogo
-          renderValue={(row) => (
-            <span style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 800, color: COL.positive }}>
-              {row.xwoba_14d != null ? `.${Number(row.xwoba_14d).toFixed(3).slice(2)}` : "—"}
-            </span>
-          )}
-        />
-        <TrendCard
-          title="Most HR · Last 10 Games"
-          icon={flameIcon}
-          rows={mostHr}
-          showTeamLogo
-          renderValue={(row) => (
-            <span style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 800, color: COL.positive }}>
-              {row.hr ?? "—"} HR
-            </span>
-          )}
-        />
-        <TrendCard
-          title="Most Hits · Last 10 Games"
-          icon={trendIcon}
-          rows={mostHits}
-          showTeamLogo
-          renderValue={(row) => (
-            <span style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 800, color: COL.positive }}>
-              {row.hits ?? "—"} H
-            </span>
-          )}
-        />
-        <TrendCard
-          title="Hottest Streaks"
-          icon={boltIcon}
-          rows={hittingStreaks}
-          showTeamLogo
-          renderValue={(row) => (
-            <span style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 800, color: COL.model }}>
-              {row.streak ?? "—"} G
-            </span>
-          )}
-        />
-        <TrendCard
-          title="Cold Bats · Most K Last 10"
-          icon={coldIcon}
-          rows={coldBats}
-          showTeamLogo
-          renderValue={(row) => (
-            <span style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 800, color: COL.negative }}>
-              {row.strikeouts ?? "—"} K
-            </span>
-          )}
-        />
-        {subHeader("Pitching")}
-        <TrendCard
-          title="K Leaders · Last 3 Starts"
-          icon={boltIcon}
-          rows={kLeaders}
-          showTeamLogo
-          renderValue={(row) => (
-            <span style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 800, color: COL.model }}>
-              {row.total_k} K
-            </span>
-          )}
-        />
-        <TrendCard
-          title="Best ERA · Last 3 Starts"
-          icon={trendIcon}
-          rows={bestEra}
-          showTeamLogo
-          renderValue={(row) => (
-            <span style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 800, color: COL.positive }}>
-              {row.era != null ? Number(row.era).toFixed(2) : "—"}
-            </span>
-          )}
-        />
-        <TrendCard
-          title="Struggling Starters · Last 3"
-          icon={coldIcon}
-          rows={coldPitchers}
-          showTeamLogo
-          renderValue={(row) => (
-            <span style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 800, color: COL.negative }}>
-              {row.era != null ? Number(row.era).toFixed(2) : "—"}
-            </span>
-          )}
-        />
-        <TrendCard
-          title="Best Bullpens · Last 7 Days"
-          icon={trendIcon}
-          rows={bestBullpens}
-          renderNameExtra={(row) => <TeamTrendBadge teamName={row.name || row.team_name} />}
-          renderValue={(row) => (
-            <span style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 800, color: COL.positive }}>
-              {row.era != null ? Number(row.era).toFixed(2) : "—"}
-            </span>
-          )}
-        />
-        {subHeader("Teams & Market")}
-        <TrendCard
-          title="Teams Trending Up · 10D"
-          icon={trendIcon}
-          rows={teams}
-          renderNameExtra={(row) => <TeamTrendBadge teamName={row.name || row.team_name} />}
-          renderValue={(row) => (
-            <span style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 800, color: COL.positive }}>
-              {row.streak}
-            </span>
-          )}
-        />
-        <TrendCard
-          title="Biggest Line Moves · Today"
-          icon={exchangeIcon}
-          rows={lineMoves}
-          allowWrap
-          renderValue={(row) => {
-            const up = row.direction === "up";
-            const color = up ? COL.positive : COL.negative;
-            const arrow = up ? "↑" : "↓";
-            return (
-              <span style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 800, color }}>
-                {arrow}{row.magnitude}
-              </span>
-            );
-          }}
-        />
-        <TrendCard
-          title="Model Edges · Today"
-          icon={edgeIcon}
-          rows={modelEdges}
-          allowWrap
-          wideValue
-          showTeamLogo
-          onRowClick={onGoToEdges ? () => onGoToEdges() : undefined}
-          renderValue={(row) => {
-            const edgeColor = row.direction === "under" ? "#60A5FA" : COL.positive;
-            return (
-            <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-              <div style={{ textAlign: "right" }}>
-                <div style={{ fontSize: 9, fontWeight: 800, color: "#6B7280", letterSpacing: "0.06em" }}>{row.stat_label}</div>
-                <div style={{ fontFamily: FONT_MONO, fontSize: 13, fontWeight: 700, color: CSS_TEXT }}>{row.stat_value || "—"}</div>
-              </div>
-              <div style={{ textAlign: "right" }}>
-                <div style={{ fontSize: 9, fontWeight: 800, color: "#6B7280", letterSpacing: "0.06em" }}>{row.edge_label}</div>
-                <div style={{ fontFamily: FONT_MONO, fontSize: 13, fontWeight: 800, color: edgeColor }}>{row.edge || "—"}</div>
-              </div>
-              <EdgeGradeMark result={row.grade} />
-            </div>
-            );
-          }}
-        />
-      </div>
-    </div>
-  );
-}
-
-function fmtMoney(n) {
-  if (n == null || !Number.isFinite(Number(n))) return "—";
-  const v = Number(n);
-  const sign = v >= 0 ? "+" : "−";
-  return `${sign}$${Math.abs(v).toFixed(2)}`;
-}
-
-function fmtPct(n, digits = 1) {
-  if (n == null || !Number.isFinite(Number(n))) return "—";
-  return `${Number(n).toFixed(digits)}%`;
-}
-
-function KpiCard({ label, value, sub, accent, mono = true }) {
-  return (
-    <div style={{
-      background: COL.card,
-      border: `1px solid ${COL.border}`,
-      borderRadius: 12,
-      padding: "16px 18px",
-      minWidth: 0,
-    }}>
-      <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: "#6B7280" }}>
-        {label}
-      </div>
-      <div style={{
-        fontSize: 28,
-        fontWeight: 800,
-        marginTop: 6,
-        color: accent || CSS_TEXT,
-        fontFamily: mono ? FONT_MONO : FONT_BODY,
-        fontVariantNumeric: "tabular-nums",
-        letterSpacing: "-0.02em",
-      }}>
-        {value}
-      </div>
-      {sub && (
-        <div style={{ fontSize: 11, color: "#6B7280", marginTop: 4, fontFamily: mono ? FONT_MONO : FONT_BODY }}>
-          {sub}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function PerfSectionTitle({ label }) {
-  return (
-    <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "28px 0 14px" }}>
-      <div style={{ width: 4, height: 22, borderRadius: 2, background: COL.model, flexShrink: 0 }} />
-      <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase", color: CSS_TEXT }}>
-        {label}
-      </span>
-    </div>
-  );
-}
-
-function CalibrationBarRow({ label, predPct, actualPct }) {
-  if (predPct == null && actualPct == null) return null;
-  const pred = predPct ?? 0;
-  const act = actualPct ?? 0;
-  const wellCalibrated = predPct != null && actualPct != null && Math.abs(pred - act) <= 3;
-  return (
-    <div style={{ marginBottom: 16 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 12 }}>
-        <span style={{ color: "#9CA3AF", fontWeight: 600, fontSize: 13 }}>{label}</span>
-        <span style={{ color: "#6B7280", fontFamily: FONT_MONO, fontSize: 12, whiteSpace: "nowrap" }}>
-          {actualPct != null ? `${actualPct}%` : "—"}
-          {" / "}
-          {predPct != null ? `${predPct}%` : "—"}
-          {wellCalibrated && <span style={{ color: COL.positive, marginLeft: 6 }}>✓</span>}
-        </span>
-      </div>
-      <div style={{ position: "relative", height: 10, borderRadius: 5, background: "#1F2937" }}>
-        {actualPct != null && (
-          <div
-            style={{
-              height: "100%",
-              width: `${Math.min(100, Math.max(0, act))}%`,
-              borderRadius: 5,
-              background: COL.model,
-            }}
-          />
-        )}
-        {predPct != null && (
-          <div
-            style={{
-              position: "absolute",
-              top: -2,
-              left: `${Math.min(100, Math.max(0, pred))}%`,
-              width: 2,
-              height: 14,
-              background: CSS_TEXT,
-              transform: "translateX(-1px)",
-            }}
-          />
-        )}
-      </div>
-    </div>
-  );
-}
-
-function CalibrationBarChart({ rows, caption }) {
-  const items = (rows || []).filter((r) => r && (r.pred_pct != null || r.actual_pct != null));
-  if (!items.length) {
-    return <div style={{ color: COL.textMuted, fontSize: 13 }}>Not enough graded data yet.</div>;
-  }
-  const labelKey = items[0].bucket != null ? "bucket" : "line";
-  return (
-    <div
-      style={{
-        background: COL.card,
-        border: `1px solid ${COL.border}`,
-        borderRadius: 12,
-        padding: "18px 20px",
-      }}
-    >
-      {caption && (
-        <p style={{ margin: "0 0 18px", fontSize: 13, lineHeight: 1.6, color: "#9CA3AF" }}>{caption}</p>
-      )}
-      {items.map((r) => (
-        <CalibrationBarRow
-          key={r[labelKey]}
-          label={r[labelKey]}
-          predPct={r.pred_pct}
-          actualPct={r.actual_pct}
-        />
-      ))}
-      <div style={{ display: "flex", gap: 16, marginTop: 8, fontSize: 11, color: "#6B7280" }}>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <span style={{ width: 10, height: 10, borderRadius: 2, background: COL.model }} />
-          Actual win rate
-        </span>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <span style={{ width: 2, height: 10, background: CSS_TEXT }} />
-          Model predicted
-        </span>
-      </div>
-    </div>
-  );
-}
-
-function PnlLineChart({ rows, height = 220, accent = COL.model }) {
-  const data = (rows || []).filter((r) => r && r.date != null && r.cumulative_dollars != null);
-  if (data.length < 2) {
-    return (
-      <div style={{
-        height,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        color: COL.textMuted,
-        fontSize: 13,
-        background: COL.cardInner,
-        border: `1px dashed ${COL.border}`,
-        borderRadius: 12,
-      }}>
-        Not enough graded days to plot P&amp;L yet.
-      </div>
-    );
-  }
-  const W = 900, H = height, padL = 46, padR = 14, padT = 14, padB = 28;
-  const innerW = W - padL - padR;
-  const innerH = H - padT - padB;
-
-  const ys = data.map((d) => Number(d.cumulative_dollars));
-  let yMin = Math.min(...ys, 0);
-  let yMax = Math.max(...ys, 0);
-  if (yMin === yMax) { yMin -= 1; yMax += 1; }
-  const span = yMax - yMin;
-  const pad = span * 0.08;
-  yMin -= pad; yMax += pad;
-
-  const xFor = (i) => padL + (i / (data.length - 1)) * innerW;
-  const yFor = (v) => padT + innerH - ((v - yMin) / (yMax - yMin)) * innerH;
-  const y0 = yFor(0);
-
-  const path = data.map((d, i) => `${i === 0 ? "M" : "L"} ${xFor(i).toFixed(1)} ${yFor(Number(d.cumulative_dollars)).toFixed(1)}`).join(" ");
-
-  const lastY = Number(data[data.length - 1].cumulative_dollars);
-  const overallPositive = lastY >= 0;
-  const lineColor = overallPositive ? COL.positive : COL.negative;
-  const fillTop = overallPositive ? "rgba(22,163,74,0.18)" : "rgba(220,38,38,0.18)";
-  const fillBottom = overallPositive ? "rgba(22,163,74,0.01)" : "rgba(220,38,38,0.01)";
-
-  const areaPath = `${path} L ${xFor(data.length - 1).toFixed(1)} ${y0.toFixed(1)} L ${xFor(0).toFixed(1)} ${y0.toFixed(1)} Z`;
-
-  const gridValues = [yMin, (yMin + yMax) / 2, yMax];
-  const fmt$ = (v) => `${v >= 0 ? "$" : "−$"}${Math.abs(v).toFixed(0)}`;
-
-  const labelIdxs = data.length <= 8
-    ? data.map((_, i) => i)
-    : [0, Math.floor(data.length * 0.25), Math.floor(data.length * 0.5), Math.floor(data.length * 0.75), data.length - 1];
-
-  return (
-    <div style={{
-      background: COL.card,
-      border: `1px solid ${COL.border}`,
-      borderRadius: 14,
-      padding: "10px 10px 4px",
-      boxShadow: "0 1px 2px rgba(15,23,42,0.04)",
-      overflow: "hidden",
-    }}>
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none" aria-label="P&L chart" role="img">
-        <defs>
-          <linearGradient id="pnlFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={fillTop} />
-            <stop offset="100%" stopColor={fillBottom} />
-          </linearGradient>
-        </defs>
-        {gridValues.map((g, i) => (
-          <g key={i}>
-            <line x1={padL} y1={yFor(g)} x2={W - padR} y2={yFor(g)} stroke={COL.border} strokeDasharray={g === 0 ? "0" : "3 4"} strokeWidth={g === 0 ? 1.25 : 1} />
-            <text x={padL - 6} y={yFor(g) + 3} fontSize="10" fontFamily="inherit" textAnchor="end" fill={COL.textMuted} fontWeight="600">
-              {fmt$(g)}
-            </text>
-          </g>
-        ))}
-        <path d={areaPath} fill="url(#pnlFill)" />
-        <path d={path} fill="none" stroke={lineColor} strokeWidth={2.25} strokeLinejoin="round" strokeLinecap="round" />
-        {data.map((d, i) => (
-          <circle key={i} cx={xFor(i)} cy={yFor(Number(d.cumulative_dollars))} r={i === data.length - 1 ? 3.5 : 1.5} fill={lineColor} />
-        ))}
-        {labelIdxs.map((i) => (
-          <text key={i} x={xFor(i)} y={H - 8} fontSize="10" fontFamily="inherit" textAnchor="middle" fill={COL.textMuted}>
-            {String(data[i].date).slice(5)}
-          </text>
-        ))}
-      </svg>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "2px 8px 6px" }}>
-        <div style={{ fontSize: 11, color: COL.textMuted }}>
-          {data.length} graded days · $10 flat stake per pick
-        </div>
-        <div style={{ fontSize: 12, fontWeight: 800, color: lineColor, fontVariantNumeric: "tabular-nums" }}>
-          {fmtMoney(lastY)} total
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function AccuracyBucketTable({ buckets }) {
-  if (!buckets || !buckets.length) {
-    return <div style={{ color: COL.textMuted, fontSize: 13 }}>No bucket data yet.</div>;
-  }
-  const cellStyle = {
-    padding: "10px 14px",
-    fontSize: 13,
-    color: COL.text,
-    borderBottom: `1px solid ${COL.border}`,
-    fontVariantNumeric: "tabular-nums",
-  };
-  const thStyle = {
-    ...cellStyle,
-    fontSize: 10,
-    fontWeight: 800,
-    color: COL.textMuted,
-    letterSpacing: "0.1em",
-    textTransform: "uppercase",
-    background: COL.cardInner,
-  };
-  return (
-    <div style={{
-      background: COL.card,
-      border: `1px solid ${COL.border}`,
-      borderRadius: 14,
-      overflow: "hidden",
-      boxShadow: "0 1px 2px rgba(15,23,42,0.04)",
-    }}>
-      <table style={{ width: "100%", borderCollapse: "collapse" }}>
-        <thead>
-          <tr>
-            <th style={{ ...thStyle, textAlign: "left" }}>Confidence</th>
-            <th style={{ ...thStyle, textAlign: "right" }}>Picks</th>
-            <th style={{ ...thStyle, textAlign: "right" }}>W-L</th>
-            <th style={{ ...thStyle, textAlign: "right" }}>Win %</th>
-            <th style={{ ...thStyle, textAlign: "right" }}>Net $</th>
-            <th style={{ ...thStyle, textAlign: "right" }}>ROI</th>
-          </tr>
-        </thead>
-        <tbody>
-          {buckets.map((b, i) => {
-            const isLast = i === buckets.length - 1;
-            const losses = (b.bets || 0) - (b.wins || 0);
-            const roiColor = b.roi_pct == null ? COL.textMuted : (b.roi_pct >= 0 ? COL.positive : COL.negative);
-            const netColor = b.net_dollars == null ? COL.textMuted : (b.net_dollars >= 0 ? COL.positive : COL.negative);
-            return (
-              <tr key={b.bucket}>
-                <td style={{ ...cellStyle, borderBottom: isLast ? "none" : cellStyle.borderBottom, fontWeight: 700 }}>
-                  {b.bucket}
-                </td>
-                <td style={{ ...cellStyle, borderBottom: isLast ? "none" : cellStyle.borderBottom, textAlign: "right" }}>{b.bets ?? 0}</td>
-                <td style={{ ...cellStyle, borderBottom: isLast ? "none" : cellStyle.borderBottom, textAlign: "right", color: COL.textSecondary }}>
-                  {b.wins ?? 0}-{losses}
-                </td>
-                <td style={{ ...cellStyle, borderBottom: isLast ? "none" : cellStyle.borderBottom, textAlign: "right", fontWeight: 700 }}>
-                  {fmtPct(b.win_pct)}
-                </td>
-                <td style={{ ...cellStyle, borderBottom: isLast ? "none" : cellStyle.borderBottom, textAlign: "right", color: netColor, fontWeight: 700 }}>
-                  {fmtMoney(b.net_dollars)}
-                </td>
-                <td style={{ ...cellStyle, borderBottom: isLast ? "none" : cellStyle.borderBottom, textAlign: "right", color: roiColor, fontWeight: 700 }}>
-                  {fmtPct(b.roi_pct)}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function RecentDailyPnlTable({ rows, limit = 14 }) {
-  if (!rows || !rows.length) {
-    return <div style={{ color: COL.textMuted, fontSize: 13 }}>No daily P&amp;L yet.</div>;
-  }
-  const tail = rows.slice(Math.max(0, rows.length - limit)).reverse();
-  const cellStyle = { padding: "9px 14px", fontSize: 12.5, color: COL.text, borderBottom: `1px solid ${COL.border}`, fontVariantNumeric: "tabular-nums" };
-  const thStyle = { ...cellStyle, fontSize: 10, fontWeight: 800, color: COL.textMuted, letterSpacing: "0.1em", textTransform: "uppercase", background: COL.cardInner };
-  return (
-    <div style={{
-      background: COL.card,
-      border: `1px solid ${COL.border}`,
-      borderRadius: 14,
-      overflow: "hidden",
-      boxShadow: "0 1px 2px rgba(15,23,42,0.04)",
-    }}>
-      <table style={{ width: "100%", borderCollapse: "collapse" }}>
-        <thead>
-          <tr>
-            <th style={{ ...thStyle, textAlign: "left" }}>Date</th>
-            <th style={{ ...thStyle, textAlign: "right" }}>Picks</th>
-            <th style={{ ...thStyle, textAlign: "right" }}>W-L</th>
-            <th style={{ ...thStyle, textAlign: "right" }}>Win %</th>
-            <th style={{ ...thStyle, textAlign: "right" }}>Net</th>
-            <th style={{ ...thStyle, textAlign: "right" }}>Cumulative</th>
-          </tr>
-        </thead>
-        <tbody>
-          {tail.map((d, i) => {
-            const isLast = i === tail.length - 1;
-            const losses = (d.bets || 0) - (d.wins || 0);
-            const netColor = d.net_dollars == null ? COL.textMuted : (d.net_dollars >= 0 ? COL.positive : COL.negative);
-            const cumColor = d.cumulative_dollars == null ? COL.textMuted : (d.cumulative_dollars >= 0 ? COL.positive : COL.negative);
-            return (
-              <tr key={d.date}>
-                <td style={{ ...cellStyle, borderBottom: isLast ? "none" : cellStyle.borderBottom, fontWeight: 700 }}>{String(d.date)}</td>
-                <td style={{ ...cellStyle, borderBottom: isLast ? "none" : cellStyle.borderBottom, textAlign: "right" }}>{d.bets ?? 0}</td>
-                <td style={{ ...cellStyle, borderBottom: isLast ? "none" : cellStyle.borderBottom, textAlign: "right", color: COL.textSecondary }}>
-                  {d.wins ?? 0}-{losses}
-                </td>
-                <td style={{ ...cellStyle, borderBottom: isLast ? "none" : cellStyle.borderBottom, textAlign: "right" }}>{fmtPct(d.win_pct)}</td>
-                <td style={{ ...cellStyle, borderBottom: isLast ? "none" : cellStyle.borderBottom, textAlign: "right", color: netColor, fontWeight: 700 }}>
-                  {fmtMoney(d.net_dollars)}
-                </td>
-                <td style={{ ...cellStyle, borderBottom: isLast ? "none" : cellStyle.borderBottom, textAlign: "right", color: cumColor, fontWeight: 700 }}>
-                  {fmtMoney(d.cumulative_dollars)}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function ModelPerformancePanel({ enabled, refreshKey }) {
-  const [v9Open, setV9Open] = useState(false);
-  const { data, error, loading } = useAccuracyData(enabled, refreshKey);
-
-  if (loading && !data) {
-    return (
-      <div style={pageShellStyle(920)}>
-        <p style={{ color: COL.textSecondary, fontSize: 14, textAlign: "center", margin: 0 }}>Loading model performance…</p>
-      </div>
-    );
-  }
-  if (error && !data) {
-    return (
-      <div style={{ maxWidth: 640, margin: "24px auto", padding: 16, background: COL.card, border: `1px solid ${COL.border}`, borderRadius: 12, color: COL.textSecondary, fontSize: 13 }}>
-        Could not load model performance data: {error}
-      </div>
-    );
-  }
-  if (!data) return null;
-
-  const headline = data.headline || {};
-  const meta = data.meta || {};
-  const v9History = data.v9_history || null;
-  const v9Headline = v9History?.headline || {};
-  const buckets = data.buckets || [];
-  const mlCalibration = data.ml_calibration || [];
-  const pitcherK = data.pitcher_k_calibration || { lines: [], starters_graded: 0 };
-  const pitcherWalks = data.pitcher_walks_calibration || { lines: [], starters_graded: 0 };
-  const pitcherHits = data.pitcher_hits_calibration || { lines: [], starters_graded: 0 };
-  const pitcherEr = data.pitcher_er_calibration || { lines: [], starters_graded: 0 };
-  const mlCum = data.daily_cumulative || [];
-
-  const ece = headline.calibration_error_pct;
-  const eceSub = ece != null
-    ? (ece <= 2 ? "lower is better · excellent" : ece <= 4 ? "lower is better · good" : "lower is better")
-    : null;
-  const eceColor = ece != null && ece <= 4 ? COL.positive : CSS_TEXT;
-
-  const brier = headline.brier_score;
-  const brierMkt = headline.brier_market;
-  let brierSub = null;
-  if (brier != null && brierMkt != null) {
-    brierSub = brier < brierMkt
-      ? `market: ${brierMkt} · model sharper`
-      : brier > brierMkt
-        ? `market: ${brierMkt} · market sharper`
-        : `market: ${brierMkt} · tied`;
-  } else if (brierMkt != null) {
-    brierSub = `market: ${brierMkt}`;
-  }
-  const brierColor = brier != null && brierMkt != null && brier <= brierMkt ? COL.positive : CSS_TEXT;
-
-  const acc = headline.accuracy_pct;
-  const pickHome = headline.pick_home_baseline_pct;
-  const accSub = pickHome != null ? `vs ${pickHome}% pick-home` : null;
-
-  return (
-    <div style={pageShellStyle(920)}>
-      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, flexWrap: "wrap", marginBottom: 8 }}>
-        <div>
-          <h1 style={{
-            fontFamily: FONT_BODY,
-            fontSize: "clamp(28px, 4vw, 36px)",
-            fontWeight: 800,
-            color: CSS_TEXT,
-            margin: "0 0 8px",
-            letterSpacing: "-0.03em",
-          }}>
-            Model Performance
-          </h1>
-          <p style={{ margin: 0, fontSize: 14, lineHeight: 1.6, color: "#9CA3AF", maxWidth: 520 }}>
-            How well-calibrated are the model&apos;s probabilities? Tracked on games it never saw in training.
-          </p>
-          <p style={{ margin: "8px 0 0", fontSize: 13, lineHeight: 1.55, color: "#6B7280", maxWidth: 560 }}>
-            Grading v10 predictions from May 28, 2026 onward.
-          </p>
-        </div>
-        <div
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "6px 12px",
-            borderRadius: 999,
-            border: `1px solid ${COL.border}`,
-            background: "rgba(31,41,55,0.6)",
-            fontSize: 12,
-            fontFamily: FONT_MONO,
-            color: "#9CA3AF",
-            flexShrink: 0,
-          }}
-        >
-          <span style={{ width: 7, height: 7, borderRadius: "50%", background: COL.positive, flexShrink: 0 }} />
-          v10 · May 28 – today
-        </div>
-      </div>
-
-      <div
-        style={{
-          marginBottom: 20,
-          padding: "12px 14px",
-          borderRadius: 10,
-          border: "1px solid rgba(245,158,11,0.35)",
-          background: "rgba(245,158,11,0.08)",
-          fontSize: 13,
-          lineHeight: 1.55,
-          color: "#FCD34D",
-        }}
-      >
-        {meta.small_sample_note || "v10 launched May 28 — these metrics are based on a limited early sample and will stabilize as more games are graded."}
-      </div>
-
-      <PerfSectionTitle label="Moneyline — Headline Metrics" />
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
-        <KpiCard
-          label="Games Graded"
-          value={headline.games_graded != null ? String(headline.games_graded) : "—"}
-          sub="May 28 – today"
-        />
-        <KpiCard
-          label="Calibration Error"
-          value={ece != null ? `${ece}%` : "—"}
-          sub={eceSub}
-          accent={eceColor}
-        />
-        <KpiCard
-          label="Brier Score"
-          value={brier != null ? String(brier) : "—"}
-          sub={brierSub}
-          accent={brierColor}
-        />
-        <KpiCard
-          label="Accuracy"
-          value={acc != null ? `${acc}%` : "—"}
-          sub={accSub}
-        />
-      </div>
-
-      <PerfSectionTitle label="Calibration — Predicted vs Actual" />
-      <CalibrationBarChart
-        rows={mlCalibration}
-        caption="When the model says a team has a 60% chance to win, that team should win about 60% of the time. The amber bar is what actually happened; the white line is what the model predicted. Closer together = better calibrated."
-      />
-
-      <PerfSectionTitle label="Confidence Bucket Performance" />
-      <AccuracyBucketTable buckets={buckets} />
-
-      <PerfSectionTitle label="Pitcher Strikeouts — Calibration" />
-      <CalibrationBarChart
-        rows={pitcherK.lines || []}
-        caption={`For pitcher K props: when the model says a pitcher has a ~54% chance to go over a strikeout line, how often does that actually happen?${pitcherK.starters_graded ? ` (${pitcherK.starters_graded} SP appearances graded)` : ""}`}
-      />
-
-      <PerfSectionTitle label="Pitcher Walks — Calibration" />
-      <CalibrationBarChart
-        rows={pitcherWalks.lines || []}
-        caption={`Walks allowed O/U calibration on graded SP starts.${pitcherWalks.starters_graded ? ` (${pitcherWalks.starters_graded} SP appearances graded)` : ""}`}
-      />
-
-      <PerfSectionTitle label="Pitcher Hits Allowed — Calibration" />
-      <CalibrationBarChart
-        rows={pitcherHits.lines || []}
-        caption={`Hits allowed O/U calibration on graded SP starts.${pitcherHits.starters_graded ? ` (${pitcherHits.starters_graded} SP appearances graded)` : ""}`}
-      />
-
-      <PerfSectionTitle label="Pitcher Earned Runs — Calibration" />
-      <CalibrationBarChart
-        rows={pitcherEr.lines || []}
-        caption={`Earned runs O/U calibration on graded SP starts.${pitcherEr.starters_graded ? ` (${pitcherEr.starters_graded} SP appearances graded)` : ""}`}
-      />
-
-      {mlCum.length >= 2 && (
-        <>
-          <PerfSectionTitle label="Illustrative P&L Simulation" />
-          <p style={{ margin: "0 0 12px", fontSize: 12, color: "#6B7280", lineHeight: 1.5 }}>
-            Illustrative only — hypothetical $10 flat-stake moneyline simulation at actual book odds. Not a recommended strategy or guaranteed result.
-          </p>
-          <div style={{ opacity: 0.72 }}>
-            <PnlLineChart rows={mlCum} />
-          </div>
-        </>
-      )}
-
-      {v9History && (
-        <div style={{ marginTop: 32, borderTop: `1px solid ${COL.border}`, paddingTop: 20 }}>
-          <button
-            type="button"
-            onClick={() => setV9Open((o) => !o)}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              width: "100%",
-              gap: 12,
-              padding: "12px 14px",
-              borderRadius: 10,
-              border: `1px solid ${COL.border}`,
-              background: "rgba(31,41,55,0.45)",
-              color: COL.textSecondary,
-              fontSize: 13,
-              fontWeight: 600,
-              cursor: "pointer",
-              textAlign: "left",
-            }}
-          >
-            <span>{v9History.label || "Previous model (v9), Apr 14 – May 27"}</span>
-            <span style={{ fontFamily: FONT_MONO, fontSize: 12, color: "#9CA3AF", flexShrink: 0 }}>
-              {v9Headline.games_graded != null ? `${v9Headline.games_graded} games` : "—"}
-              {" · "}
-              {v9Open ? "▲" : "▼"}
-            </span>
-          </button>
-          {v9Open && (
-            <div style={{ marginTop: 16 }}>
-              <p style={{ margin: "0 0 14px", fontSize: 12, lineHeight: 1.55, color: "#6B7280" }}>
-                Legacy v9 architecture (pre–May 28). Shown for transparency — not the current production model.
-              </p>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 12, marginBottom: 20 }}>
-                <KpiCard
-                  label="Games Graded"
-                  value={v9Headline.games_graded != null ? String(v9Headline.games_graded) : "—"}
-                  sub="Apr 14 – May 27"
-                />
-                <KpiCard
-                  label="Calibration Error"
-                  value={v9Headline.calibration_error_pct != null ? `${v9Headline.calibration_error_pct}%` : "—"}
-                  sub="v9 only"
-                />
-                <KpiCard
-                  label="Brier Score"
-                  value={v9Headline.brier_score != null ? String(v9Headline.brier_score) : "—"}
-                  sub={v9Headline.brier_market != null ? `market: ${v9Headline.brier_market}` : null}
-                />
-                <KpiCard
-                  label="Accuracy"
-                  value={v9Headline.accuracy_pct != null ? `${v9Headline.accuracy_pct}%` : "—"}
-                  sub="v9 only"
-                />
-              </div>
-              <CalibrationBarChart
-                rows={v9History.ml_calibration || []}
-                caption="v9 moneyline calibration (Apr 14 – May 27). This model is no longer in production."
-              />
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
+function ModelPerformancePanel({enabled,refreshKey}){
+  const {data,error}=useAccuracyData(enabled,refreshKey);
+  if(!data)return error?<p role="alert">Performance unavailable. Please refresh the page.</p>:<p role="status">Loading performance…</p>;
+  return <>
+    {error&&<p role="alert">Refresh failed. Showing the last available report.</p>}
+    <Performance data={data}/>
+  </>;
 }
 
 function divisionDisplayName(name) {
@@ -8531,224 +4630,121 @@ function divisionDisplayName(name) {
   return s.replace("American League", "AL").replace("National League", "NL");
 }
 
-function StandingsTeamCell({ row }) {
-  return (
-    <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 128 }}>
-      <Logo team={row.team_name} size={28} />
-      <div style={{ minWidth: 0 }}>
-        <div style={{ fontSize: 12, fontWeight: 900, color: COL.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-          {teamNickname(row.team_name)}
-        </div>
-      </div>
-    </div>
-  );
+function leagueDate(day){
+  return new Date(day+"T12:00:00Z").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric",timeZone:"UTC"});
 }
 
-function StandingsPanel({ enabled, date, refreshKey }) {
-  const isMobile = useIsMobile();
-  const { data, error, loading } = useStandingsData(enabled, date, refreshKey);
-  const [mode, setMode] = useState("current");
-  const rows = data?.standings || [];
-  const grouped = useMemo(() => {
-    const leagues = { 103: { label: "American League", divisions: {} }, 104: { label: "National League", divisions: {} } };
-    for (const row of rows) {
-      const leagueId = Number(row.league_id);
-      if (!leagues[leagueId]) leagues[leagueId] = { label: row.league_name || `League ${leagueId}`, divisions: {} };
-      const divKey = String(row.division_id || row.division_name);
-      if (!leagues[leagueId].divisions[divKey]) {
-        leagues[leagueId].divisions[divKey] = {
-          label: divisionDisplayName(row.division_name_short || row.division_name),
-          rows: [],
-        };
-      }
-      leagues[leagueId].divisions[divKey].rows.push(row);
-    }
-    for (const league of Object.values(leagues)) {
-      for (const div of Object.values(league.divisions)) {
-        div.rows.sort((a, b) => Number(a.rank || 99) - Number(b.rank || 99));
-      }
-    }
-    return leagues;
-  }, [rows]);
+function LeagueSwitch({label,options,value,set}){
+  return <div role="group" aria-label={label}>{options.map(v=>
+    <button key={v} aria-pressed={v===value} onClick={()=>set(v)}>{v}</button>)}</div>;
+}
 
-  const headerDateLabel = new Date(`${date || pacificTodayStr()}T12:00:00`).toLocaleDateString("en-US", {
-    timeZone: "America/Los_Angeles",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
+function playoffLabel(p){
+  if(p==null||p<0||p>1)return "—";
+  const pct=p*100;
+  return pct>0&&pct<.1?"<0.1%":pct<100&&pct>99.9?">99.9%":pct.toFixed(1)+"%";
+}
 
-  const thStyle = {
-    padding: "9px 7px",
-    textAlign: "right",
-    fontSize: 10,
-    fontWeight: 900,
-    color: COL.textMuted,
-    letterSpacing: "0.08em",
-    textTransform: "uppercase",
-    background: "#111827",
-    whiteSpace: "nowrap",
-    fontFamily: FONT_MONO,
-  };
-  const tdNum = {
-    padding: "9px 7px",
-    textAlign: "right",
-    fontSize: 12,
-    fontWeight: 800,
-    color: COL.text,
-    fontVariantNumeric: "tabular-nums",
-    fontFamily: FONT_MONO,
-    whiteSpace: "nowrap",
-  };
-  const streakColor = (streak) => {
-    const s = String(streak || "").toUpperCase();
-    if (s.startsWith("W")) return COL.positive;
-    if (s.startsWith("L")) return COL.negative;
-    return COL.text;
-  };
-  const playoffOddsColor = (odds) => {
-    const p = Number(odds);
-    if (!Number.isFinite(p)) return COL.textMuted;
-    if (p > 0.6) return COL.positive;
-    if (p >= 0.3) return COL.model;
-    return COL.textMuted;
-  };
-  const formatPlayoffOdds = (odds) => {
-    const p = Number(odds);
-    if (!Number.isFinite(p)) return "—";
-    if (p >= 0.99) return ">99%";
-    if (p <= 0.01) return "<1%";
-    return `${Math.round(p * 100)}%`;
-  };
-
-  return (
-    <div style={pageShellStyle(1160, { bottom: isMobile ? 96 : 48, horizontal: isMobile ? -12 : 0 })}>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 16, alignItems: "flex-start", marginBottom: 20, flexWrap: "wrap" }}>
-        <div>
-          <h1 style={{ fontFamily: FONT_DISPLAY, fontSize: 42, fontWeight: 400, color: COL.model, margin: "0 0 8px", letterSpacing: "0.04em", lineHeight: 1 }}>
-            Standings
-          </h1>
-          <p style={{ margin: 0, fontSize: 14, lineHeight: 1.6, color: "#9CA3AF", maxWidth: 620 }}>
-            MLB division standings with The Hot Corner projected final records and playoff odds from model win probabilities.
-          </p>
-          <div style={{ marginTop: 8, fontSize: 11, color: COL.textMuted, fontWeight: 700 }}>
-            Snapshot: {headerDateLabel}{data?.meta?.simulations ? ` · ${Number(data.meta.simulations).toLocaleString()} simulations` : ""}
+function StandingTable({entries,view,projected,scale}){
+  const compact=useIsMobile(820);
+  const first=entries[0].r;
+  const division=view==="Division",wild=view==="Wild card";
+  const league=first.league_name||({"103":"American League","104":"National League"})[first.league_id];
+  const title=division?divisionDisplayName(first.division_name_short||first.division_name):league;
+  return <section className="hc-panel lg-panel">
+    <h2>{title}{wild?" · Wild card":""}</h2>
+    {compact?<div className="lg-phone" key={view+projected}>
+      <div className="lg-line"><span>Team</span><span>{projected?"Proj. W–L":"W–L"}</span>
+        <span>{projected?"Playoffs":"PCT"}</span><span>{wild?"WC GB":"GB"}</span></div>
+      {entries.map(({r,place,rate,position,behind},i)=>{
+        const odds=numberOrNull(r.playoff_odds);
+        const gamesBack=behind==null||behind===""||behind==="-"?"—":division?behind:
+          behind===0?"—":behind<0?"+"+Math.abs(behind):behind;
+        const record=r.wins!=null&&r.losses!=null?r.wins+"–"+r.losses:"—";
+        const pct=rate==null?"—":rate.toFixed(3).replace(/^0/,"");
+        const stats=[["Streak",r.streak],["Last 10",r.last_10],["Run diff",signedText(numberOrNull(r.run_diff),0)],
+          ["Scored",r.runs_scored],["Allowed",r.runs_allowed],["PCT",pct]];
+        return <details key={r.team_id??r.team_name} className={wild&&i===3?"lg-break":""}>
+          <summary className="lg-line">
+            <span><span>{place??"—"}</span><Logo team={r.team_name} size={22}/>
+              <strong aria-label={r.team_name}>{teamAbbr(r.team_name)}</strong></span>
+            <span className={projected?"lg-blue":""}>{projected?r.projected_record||"—":record}</span>
+            <span>{projected?playoffLabel(odds):pct}</span><span>{gamesBack}</span>
+          </summary>
+          <div className="lg-extra"><strong>{r.team_name} · {record}</strong>{position&&<div>{position}</div>}
+            <dl>{stats.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value??"—"}</dd></div>)}</dl>
           </div>
-        </div>
-        <div style={{ display: "inline-flex", border: `1px solid ${COL.border}`, borderRadius: 999, overflow: "hidden", background: COL.card }}>
-          {[
-            ["current", "Current"],
-            ["projected", "Projected"],
-          ].map(([id, label]) => {
-            const active = mode === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setMode(id)}
-                style={{
-                  border: "none",
-                  background: active ? COL.model : "transparent",
-                  color: active ? "#111827" : COL.textSecondary,
-                  padding: "8px 14px",
-                  fontSize: 12,
-                  fontWeight: 900,
-                  cursor: "pointer",
-                  fontFamily: "inherit",
-                }}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+        </details>;
+      })}
+    </div>:<div className="lg-scroll" role="region" aria-label={title+" standings"} tabIndex={0}>
+      <table className={projected?"lg-projected":""}>
+        <thead><tr><th scope="col">Team</th><th>W–L</th><th>PCT</th>
+          <th title={wild?"Games behind the third wild card":"Games behind leader"}>{wild?"WC GB":"GB"}</th>
+          <th>Streak</th><th>Last 10</th><th>RS</th><th>RA</th><th>Run diff</th>
+          {projected&&<><th>Proj. W–L</th><th>Playoff odds</th></>}
+        </tr></thead>
+        <tbody>{entries.map(({r,rate,place,position,behind},i)=>{
+          const diff=numberOrNull(r.run_diff);
+          const p=numberOrNull(r.playoff_odds);
+          const valid=p!=null&&p>=0&&p<=1;
+          const streak=r.streak||"—";
+          const pct=valid?p*100:null;
+          const gb=behind==null||behind===""||behind==="-"?"—":
+            division?behind:behind===0?"—":behind<0?"+"+Math.abs(behind):behind;
+          return <tr key={r.team_id??r.team_name} className={wild&&i===3?"lg-cut":""}>
+            <th scope="row"><div className="lg-club"><span>{place??"—"}</span>
+              <Logo team={r.team_name} size={26}/><strong>{teamNickname(r.team_name)}</strong>
+              {position&&<small>{position}</small>}</div></th>
+            <td>{r.wins!=null&&r.losses!=null?r.wins+"–"+r.losses:"—"}</td>
+            <td>{rate==null?"—":rate.toFixed(3).replace(/^0/,"")}</td><td>{gb}</td>
+            <td className={/^W/.test(streak)?"gm-positive":/^L/.test(streak)?"gm-negative":""}>{streak}</td>
+            <td>{r.last_10||"—"}</td><td>{r.runs_scored??"—"}</td><td>{r.runs_allowed??"—"}</td>
+            <td><div className={"lg-diff "+(diff>0?"gm-positive":diff<0?"gm-negative":"")}>
+              {diff!=null&&<span aria-hidden="true"><i style={{width:50*Math.abs(diff)/scale+"%",[diff<0?"right":"left"]:"50%"}}/></span>}
+              {signedText(diff,0)}</div></td>
+            {projected&&<><td className="lg-blue">{r.projected_record||"—"}</td>
+              <td>{valid?<div className="lg-odds"><span aria-hidden="true"><i style={{width:pct+"%"}}/></span>
+                {playoffLabel(p)}</div>:"—"}</td></>}
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>}
+  </section>;
+}
 
-      {loading && <p style={{ color: COL.textSecondary, fontSize: 14 }}>Loading standings...</p>}
-      {error && <p style={{ color: COL.negative, fontSize: 14 }}>Standings unavailable: {error}</p>}
-      {!loading && !error && rows.length === 0 && <p style={{ color: COL.textSecondary, fontSize: 14 }}>No standings snapshot is available yet.</p>}
-
-      {!loading && !error && rows.length > 0 && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-          {[104, 103].map((leagueId) => {
-            const league = grouped[leagueId];
-            return (
-              <div key={leagueId} style={{ border: `1px solid ${COL.border}`, borderRadius: 14, background: COL.card, overflow: "hidden" }}>
-                <div style={{ padding: "14px 16px", borderBottom: `1px solid ${COL.border}`, background: "#1F2937", fontSize: 15, fontWeight: 900, color: COL.text }}>
-                  {league.label}
-                </div>
-                {Object.entries(league.divisions).map(([divId, div]) => (
-                  <div key={divId}>
-                    <div style={{ padding: "10px 14px", background: "#0D1420", color: COL.model, fontSize: 11, fontWeight: 900, letterSpacing: "0.08em", textTransform: "uppercase", borderTop: `1px solid ${COL.border}` }}>
-                      {div.label}
-                    </div>
-                    <div style={{ width: "100%", overflowX: "auto", WebkitOverflowScrolling: "touch", boxSizing: "border-box" }}>
-                      <table
-                        style={{
-                          width: "100%",
-                          minWidth: mode === "projected" ? 780 : 580,
-                          borderCollapse: "collapse",
-                          tableLayout: "auto",
-                        }}
-                      >
-                        <thead>
-                          <tr>
-                            <th style={{ ...thStyle, textAlign: "right", paddingLeft: 14 }}>#</th>
-                            <th style={{ ...thStyle, textAlign: "left" }}>Team</th>
-                            <th style={thStyle}>W-L</th>
-                            <th style={thStyle}>PCT</th>
-                            <th style={thStyle}>GB</th>
-                            <th style={thStyle}>STRK</th>
-                            <th style={thStyle}>L10</th>
-                            <th style={thStyle}>DIFF</th>
-                            {mode === "projected" && <th style={thStyle}>PROJ</th>}
-                            {mode === "projected" && <th style={thStyle}>PLAYOFF</th>}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {div.rows.map((row, idx) => {
-                            const rd = Number(row.run_diff || 0);
-                            return (
-                              <tr key={row.team_id} style={{ borderTop: `1px solid ${COL.border}`, background: idx % 2 ? "#0D1420" : "transparent" }}>
-                                <td style={{ ...tdNum, color: COL.textMuted, paddingLeft: 14 }}>{row.rank || "—"}</td>
-                                <td style={{ padding: "10px 8px", textAlign: "left", whiteSpace: "nowrap" }}>
-                                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                                    <Logo team={row.team_name} size={26} />
-                                    <span style={{ fontSize: 14, fontWeight: 800, color: COL.text }}>{teamNickname(row.team_name)}</span>
-                                  </div>
-                                </td>
-                                <td style={{ ...tdNum, whiteSpace: "nowrap", fontWeight: 800 }}>{row.wins}-{row.losses}</td>
-                                <td style={tdNum}>{Number(row.pct || 0).toFixed(3).replace(/^0/, "")}</td>
-                                <td style={tdNum}>{row.games_back || "-"}</td>
-                                <td style={{ ...tdNum, color: streakColor(row.streak) }}>{row.streak || "—"}</td>
-                                <td style={{ ...tdNum, whiteSpace: "nowrap" }}>{row.last_10 || "—"}</td>
-                                <td style={{ ...tdNum, color: rd > 0 ? COL.positive : rd < 0 ? COL.negative : COL.textMuted }}>
-                                  {rd > 0 ? `+${rd}` : rd}
-                                </td>
-                                {mode === "projected" && (
-                                  <td style={{ ...tdNum, color: COL.model, whiteSpace: "nowrap" }}>{row.projected_record || "—"}</td>
-                                )}
-                                {mode === "projected" && (
-                                  <td style={{ ...tdNum, color: playoffOddsColor(row.playoff_odds) }}>{formatPlayoffOdds(row.playoff_odds)}</td>
-                                )}
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            );
-          })}
-        </div>
-      )}
+function StandingsPanel({enabled,date,refreshKey}){
+  const {data,error,loading}=useStandingsData(enabled,date,refreshKey);
+  const [view,setView]=useState("Division");
+  const [mode,setMode]=useState("Current");
+  const [league,setLeague]=useState("");
+  const rows=data?.standings||[];
+  const groups=standingGroups(rows,view,league);
+  const projected=mode==="Projected";
+  const scale=Math.max(1,...rows.map(r=>Math.abs(numberOrNull(r.run_diff)??0)));
+  return <div className="lg-page">
+    <div className="hc-title"><h1>Standings</h1><span>Snapshot · {leagueDate(date)}</span></div>
+    <div className="pl-tools lg-switches">
+      <LeagueSwitch label="Standings view" options={["Division","League","Wild card"]} value={view} set={setView}/>
+      <select aria-label="League" value={league} onChange={e=>setLeague(e.target.value)}>
+        <option value="">Both leagues</option><option value="103">American League</option><option value="104">National League</option>
+      </select>
+      <LeagueSwitch label="Projection columns" options={["Current","Projected"]} value={mode} set={setMode}/>
     </div>
-  );
+    {loading?<p role="status">Loading standings…</p>:error||data?.date&&data.date!==date?
+      <p role="alert">Standings unavailable for this date. Try refreshing.</p>:!groups.length?
+      <p className="hc-panel pl-empty">No standings available for this selection.</p>:<>
+        {view==="Wild card"&&<p className="lg-help">Estimated positions by winning percentage, excluding division leaders. The line follows third place. Plus signs show games ahead of third. Official tiebreakers and clinches are unavailable.</p>}
+        {projected&&<p className="lg-help">Current order with projected final records and playoff probabilities.
+          {data.meta?.simulations>0&&" Based on "+Number(data.meta.simulations).toLocaleString("en-US")+" simulations."} A dash indicates missing projections.</p>}
+        {groups.map(g=><StandingTable key={g.key} entries={g.entries} {...{scale,view,projected}}/>)}
+        <p className="lg-help">RS = runs scored · RA = runs allowed · GB = games behind. <span className="lg-wide-note">Run differential bars share one scale across both leagues.</span><span className="lg-tap">Tap a team for more stats. GB uses current records.</span></p>
+      </>}
+  </div>;
 }
 
 function transactionCategoryLabel(category) {
+  if (category === "rehab") return "Rehab";
+  if (category === "assignment") return "Assignment";
   if (category === "injury") return "Injuries";
   if (category === "callup") return "Callups";
   if (category === "trade") return "Trades";
@@ -8757,243 +4753,63 @@ function transactionCategoryLabel(category) {
   return "Other";
 }
 
-function transactionPillStyle(category) {
-  const colors = {
-    injury: { bg: "rgba(239,68,68,0.16)", border: "rgba(239,68,68,0.45)", color: "#FCA5A5" },
-    callup: { bg: "rgba(16,185,129,0.16)", border: "rgba(16,185,129,0.45)", color: "#6EE7B7" },
-    trade: { bg: "rgba(245,158,11,0.16)", border: "rgba(245,158,11,0.45)", color: COL.model },
-    dfa: { bg: "rgba(107,114,128,0.18)", border: "rgba(107,114,128,0.45)", color: "#D1D5DB" },
-    signing: { bg: "rgba(59,130,246,0.16)", border: "rgba(59,130,246,0.45)", color: "#93C5FD" },
-    other: { bg: "rgba(156,163,175,0.12)", border: "rgba(156,163,175,0.28)", color: "#9CA3AF" },
-  };
-  const c = colors[category] || colors.other;
-  return {
-    display: "inline-flex",
-    alignItems: "center",
-    padding: "4px 8px",
-    borderRadius: 999,
-    background: c.bg,
-    border: `1px solid ${c.border}`,
-    color: c.color,
-    fontSize: 10,
-    fontWeight: 900,
-    letterSpacing: "0.06em",
-    textTransform: "uppercase",
-    whiteSpace: "nowrap",
-  };
-}
-
-function TransactionTeamBadge({ teamName }) {
-  const badgeColor = teamBadgeColor(teamName);
-  const onBadge = hexLuminance(badgeColor) < 0.52 ? "#FFFFFF" : "#111827";
-  return (
-    <div style={{
-      minWidth: 38,
-      height: 26,
-      borderRadius: 8,
-      background: badgeColor,
-      border: "1px solid rgba(255,255,255,0.14)",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      boxShadow: "inset 0 0 0 1px rgba(0,0,0,0.12)",
-    }}>
-      <span style={{ fontSize: 10, fontWeight: 900, color: onBadge, fontFamily: FONT_MONO }}>
-        {teamAbbr(teamName)}
-      </span>
+function TransactionsPanel({enabled,date,refreshKey}){
+  const [days,setDays]=useState(14);
+  const [query,setQuery]=useState("");
+  const [team,setTeam]=useState("");
+  const [category,setCategory]=useState("");
+  const {data,error,loading}=useTransactionsData(enabled,date,days,refreshKey);
+  const waiting=loading||(!error&&(!data||Number(data.days)!==days));
+  const moves=matchingMoves(data?.transactions||[],{query,team,category});
+  const dates=new Map();
+  for(const move of moves){
+    const day=move.transaction_date;
+    if(!dates.has(day))dates.set(day,[]);
+    dates.get(day).push(move);
+  }
+  const reset=()=>{setQuery("");setTeam("");setCategory("")};
+  const changeDays=n=>{setDays(n);setTeam("")};
+  return <div className="lg-page">
+    <div className="hc-title"><h1>Transactions</h1><span>{leagueDate(shiftDay(date,1-days))} – {leagueDate(date)}</span></div>
+    <div className="pr-filter lg-filter" role="group" aria-label="Transaction filters">
+      <input type="search" aria-label="Search transactions" placeholder="Player, team or move" value={query} onChange={e=>setQuery(e.target.value)}/>
+      <select aria-label="Team" value={team} onChange={e=>setTeam(e.target.value)}>
+        <option value="">All teams</option>{data?.teams?.map(t=><option key={t.team_id} value={t.team_id}>{t.team_name}</option>)}
+      </select>
+      <select aria-label="Move type" value={category} onChange={e=>setCategory(e.target.value)}>
+        <option value="">All moves</option>{["injury","callup","trade","signing","rehab","assignment","dfa","other"].map(c=>
+          <option key={c} value={c}>{transactionCategoryLabel(c)}</option>)}
+      </select>
+      <select aria-label="Date range" value={days} onChange={e=>changeDays(+e.target.value)}>
+        {[1,7,14,30,60].map(n=><option key={n} value={n}>{n===1?"Selected date":"Last "+n+" days"}</option>)}
+      </select>
+      <button onClick={reset}>Reset filters</button>
     </div>
-  );
-}
-
-function TransactionsPanel({ enabled, date, refreshKey }) {
-  const isMobile = useIsMobile();
-  const [days, setDays] = useState(14);
-  const [teamFilter, setTeamFilter] = useState("all");
-  const [typeFilter, setTypeFilter] = useState("all");
-  const { data, error, loading } = useTransactionsData(enabled, date, days, refreshKey);
-  const rows = data?.transactions || [];
-  const teams = data?.teams || [];
-  const typeOptions = [["all", "All"], ["injury", "Injuries"], ["callup", "Callups"], ["trade", "Trades"], ["signing", "Signings"]];
-  const filtered = rows.filter((row) => (
-    (teamFilter === "all" || String(row.team_id || "") === teamFilter)
-    && (typeFilter === "all" || row.category === typeFilter)
-  ));
-  const grouped = filtered.reduce((acc, row) => {
-    const key = row.transaction_date || "Unknown";
-    if (!acc[key]) acc[key] = [];
-    acc[key].push(row);
-    return acc;
-  }, {});
-  const dates = Object.keys(grouped).sort().reverse();
-  const selectStyle = {
-    background: COL.card,
-    color: COL.text,
-    border: `1px solid ${COL.border}`,
-    borderRadius: 10,
-    padding: "8px 10px",
-    fontSize: 12,
-    fontWeight: 800,
-    fontFamily: "inherit",
-    outline: "none",
-  };
-
-  return (
-    <div style={pageShellStyle(980, { horizontal: isMobile ? -12 : 0 })}>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: 16, alignItems: "flex-start", marginBottom: 18, flexWrap: "wrap" }}>
-        <div>
-          <h1 style={{ fontFamily: FONT_DISPLAY, fontSize: 42, fontWeight: 400, color: COL.model, margin: "0 0 8px", letterSpacing: "0.04em", lineHeight: 1 }}>
-            Transactions
-          </h1>
-          <p style={{ margin: 0, fontSize: 14, lineHeight: 1.6, color: "#9CA3AF", maxWidth: 640 }}>
-            Recent roster moves that can reshape lineup quality, pitching depth, and model inputs.
-          </p>
-        </div>
-        <div style={{ fontFamily: FONT_MONO, fontSize: 12, color: COL.textMuted, paddingTop: 7 }}>
-          Last {days} days
-        </div>
-      </div>
-
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 18 }}>
-        <select value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)} style={selectStyle}>
-          <option value="all">All teams</option>
-          {teams.map((team) => (
-            <option key={team.team_id} value={String(team.team_id)}>{team.team_name}</option>
-          ))}
-        </select>
-        <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} style={selectStyle}>
-          {typeOptions.map(([id, label]) => (
-            <option key={id} value={id}>{label}</option>
-          ))}
-        </select>
-        {(teamFilter !== "all" || typeFilter !== "all") && (
-          <button type="button" onClick={() => { setTeamFilter("all"); setTypeFilter("all"); }} style={{ ...selectStyle, cursor: "pointer" }}>
-            Clear filters
-          </button>
-        )}
-      </div>
-
-      {loading && <p style={{ color: COL.textSecondary, fontSize: 14 }}>Loading transactions...</p>}
-      {error && <p style={{ color: COL.negative, fontSize: 14 }}>Transactions unavailable: {error}</p>}
-      {!loading && !error && filtered.length === 0 && (
-        <div style={{ border: `1px solid ${COL.border}`, borderRadius: 14, background: COL.card, padding: 18, color: COL.textSecondary, fontSize: 14 }}>
-          No transactions match the current filters.
-        </div>
-      )}
-
-      {!loading && !error && filtered.length > 0 && (
-        <div style={{ border: `1px solid ${COL.border}`, borderRadius: 16, background: COL.card, overflow: "hidden" }}>
-          {dates.map((day, dayIdx) => (
-            <div key={day}>
-              <div style={{ padding: "11px 16px", background: "#111827", borderTop: dayIdx ? `1px solid ${COL.border}` : "none", borderBottom: `1px solid ${COL.border}`, color: COL.model, fontSize: 11, fontWeight: 900, letterSpacing: "0.09em", textTransform: "uppercase", fontFamily: FONT_MONO }}>
-                {shortDateLabel(day)}
-              </div>
-              {grouped[day].map((row) => (
-                <div
-                  key={row.transaction_id}
-                  style={
-                    isMobile
-                      ? { display: "flex", flexDirection: "column", gap: 8, padding: "14px 16px", borderBottom: `1px solid ${EDGE_CARD_BORDER}` }
-                      : { display: "grid", gridTemplateColumns: "44px minmax(90px, 130px) 1fr", gap: 12, padding: "14px 16px", borderBottom: `1px solid ${EDGE_CARD_BORDER}`, alignItems: "start" }
-                  }
-                >
-                  {isMobile ? (
-                    <>
-                      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                        <TransactionTeamBadge teamName={row.team_name} />
-                        <span style={transactionPillStyle(row.category)}>{transactionCategoryLabel(row.category)}</span>
-                        <span style={{ fontSize: 11, color: COL.textMuted, fontWeight: 800 }}>{teamNickname(row.team_name || "—")}</span>
-                      </div>
-                      <div>
-                        <div style={{ fontSize: 14, color: COL.text, fontWeight: 800, lineHeight: 1.4 }}>
-                          {row.description || `${row.player_name} — ${row.transaction_type || "Transaction"}`}
-                        </div>
-                        <div style={{ marginTop: 5, fontSize: 12, color: COL.textMuted }}>
-                          {row.player_name}{row.transaction_type ? ` · ${row.transaction_type}` : ""}
-                        </div>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <TransactionTeamBadge teamName={row.team_name} />
-                      <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-                        <span style={transactionPillStyle(row.category)}>{transactionCategoryLabel(row.category)}</span>
-                        <span style={{ fontSize: 11, color: COL.textMuted, fontWeight: 800 }}>{teamNickname(row.team_name || "—")}</span>
-                      </div>
-                      <div>
-                        <div style={{ fontSize: 14, color: COL.text, fontWeight: 800, lineHeight: 1.35 }}>
-                          {row.description || `${row.player_name} — ${row.transaction_type || "Transaction"}`}
-                        </div>
-                        <div style={{ marginTop: 5, fontSize: 12, color: COL.textMuted }}>
-                          {row.player_name}{row.transaction_type ? ` · ${row.transaction_type}` : ""}
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {days < 60 && (
-        <div style={{ display: "flex", justifyContent: "center", marginTop: 18 }}>
-          <button type="button" onClick={() => setDays((d) => Math.min(60, d + 14))} style={{ background: "rgba(245,158,11,0.12)", border: `1px solid ${COL.model}`, color: COL.model, borderRadius: 999, padding: "9px 16px", fontSize: 12, fontWeight: 900, cursor: "pointer", fontFamily: "inherit" }}>
-            Load more
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function AboutIcon({ children }) {
-  return (
-    <div
-      style={{
-        width: 28,
-        height: 28,
-        borderRadius: 8,
-        background: "rgba(245,158,11,0.12)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        flexShrink: 0,
-        color: COL.model,
-      }}
-    >
-      {children}
-    </div>
-  );
-}
-
-function AboutModelCard({ icon, title, body }) {
-  return (
-    <div
-      style={{
-        background: COL.card,
-        border: `1px solid ${COL.border}`,
-        borderRadius: 12,
-        padding: "20px 22px",
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
-        <AboutIcon>{icon}</AboutIcon>
-        <div style={{ fontSize: 16, fontWeight: 800, color: CSS_TEXT, letterSpacing: "-0.01em" }}>{title}</div>
-      </div>
-      <p style={{ margin: 0, fontSize: 14, lineHeight: 1.65, color: "#9CA3AF" }}>{body}</p>
-    </div>
-  );
+    {waiting?<p role="status">Loading moves…</p>:error||data.date!==date?<p role="alert">Could not load transactions for this period.</p>:<>
+      <p className="lg-help" aria-live="polite">{moves.length!==data.transactions.length && moves.length+" of "}{data.transactions.length} {data.transactions.length===1?"move":"moves"} · Newest first</p>
+      {!moves.length&&<p className="hc-panel pl-empty">{data.transactions.length?"No matches. Try resetting the filters.":"No transactions recorded for this period."}</p>}
+      {[...dates].map(([day,items])=><section className="hc-panel lg-panel" key={day}>
+        <h2>{day?leagueDate(day):"Undated"} <small>{items.length} {items.length===1?"move":"moves"}</small></h2>
+        {items.map((m,i)=><article className="lg-move" key={m.transaction_id??i}>
+          <div>{m.team_name&&<Logo team={m.team_name} size={30}/>}<span>{m.team_name?teamNickname(m.team_name):"MLB"}</span></div>
+          <span data-type={m.category}>{transactionCategoryLabel(m.category)}</span>
+          <div><strong>{m.player_name||m.transaction_type||"Roster move"}</strong>
+            <p>{m.description||m.transaction_type||"No details available"}</p></div>
+        </article>)}
+      </section>)}
+      {days<60&&<button className="lg-more" onClick={()=>setDays(days<7?7:days<14?14:days<30?30:60)}>Show older moves ↓</button>}
+    </>}
+  </div>;
 }
 
 function AuthorCredit({ style = {} }) {
   const linkStyle = {
-    color: "#9CA3AF",
+    color: "var(--hc-muted)",
     textDecoration: "none",
     fontWeight: 500,
   };
   return (
-    <span style={{ fontSize: 12, color: "#6B7280", lineHeight: 1.5, ...style }}>
+    <span style={{ fontSize: 12, color: "var(--hc-muted)", lineHeight: 1.5, ...style }}>
       Built by{" "}
       <a
         href="https://www.linkedin.com/in/rodrigo-cuadra/"
@@ -9016,185 +4832,12 @@ function AuthorCredit({ style = {} }) {
   );
 }
 
-function AboutUsPanel() {
-  return (
-    <div style={pageShellStyle(880, { horizontal: 4 })}>
-      <div style={{ marginBottom: 32 }}>
-        <div
-          style={{
-            fontSize: 11,
-            fontWeight: 800,
-            letterSpacing: "0.14em",
-            color: COL.model,
-            marginBottom: 10,
-          }}
-        >
-          ABOUT
-        </div>
-        <h1
-          style={{
-            fontFamily: FONT_BODY,
-            fontSize: "clamp(32px, 5vw, 42px)",
-            fontWeight: 800,
-            color: CSS_TEXT,
-            margin: "0 0 14px",
-            letterSpacing: "-0.03em",
-            lineHeight: 1.15,
-          }}
-        >
-          The Hot Corner
-        </h1>
-        <p
-          style={{
-            margin: "0 0 18px",
-            maxWidth: 620,
-            fontSize: 15,
-            lineHeight: 1.65,
-            color: "#9CA3AF",
-          }}
-        >
-          Forecasts MLB game and player outcomes using machine learning — moneylines, totals, batter props, and four starting-pitcher prop families. Built on Statcast, scheduled lineups, and daily batch inference. Model outputs only; not betting advice.
-        </p>
-        <div
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "6px 12px",
-            borderRadius: 999,
-            border: `1px solid ${COL.border}`,
-            background: "rgba(31,41,55,0.6)",
-            fontSize: 12,
-            fontFamily: FONT_MONO,
-            color: "#9CA3AF",
-          }}
-        >
-          <span style={{ width: 7, height: 7, borderRadius: "50%", background: COL.positive, flexShrink: 0 }} />
-          v10 — 7 models live · since May 28, 2026
-        </div>
-      </div>
-
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
-          gap: 16,
-          marginBottom: 20,
-        }}
-      >
-        <AboutModelCard
-          title="Moneyline model"
-          body="Shallow LightGBM trained directly on game outcomes. Six features: SP quality, lineup xwOBA, season run differential, win percentage, park factor, home field. Calibrated against closing market odds."
-          icon={(
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <circle cx="8" cy="8" r="4" />
-              <circle cx="16" cy="16" r="4" />
-            </svg>
-          )}
-        />
-        <AboutModelCard
-          title="Totals model"
-          body="Ridge regression predicting total runs. Inputs include park factor, offense and defense environment, umpire tendencies, league average, and opposing SP xwOBA. Outputs OVER / UNDER recommendation with edge size."
-          icon={(
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <rect x="4" y="3" width="16" height="18" rx="2" />
-              <path d="M8 7h8M8 11h3M8 15h8" />
-            </svg>
-          )}
-        />
-        <AboutModelCard
-          title="Batter props"
-          body="Six logistic classifiers per batter: hit, 2+ hits, home run, strikeout, 2+ total bases, walk. Trained on 500k+ Statcast batter-game outcomes (2015–2024) with xwOBA, matchup score, platoon advantage, and 15 input features."
-          icon={(
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <circle cx="12" cy="7" r="3" />
-              <path d="M6 21v-1a6 6 0 0 1 12 0v1" />
-            </svg>
-          )}
-        />
-        <AboutModelCard
-          title="Pitcher strikeouts (K)"
-          body="Poisson regression for SP strikeout counts — full P(K=0)…P(K=10+) distribution plus over/under probabilities at common lines. On the 2024 holdout, over/under calibration is within ~1.1 percentage points at tested thresholds."
-          icon={(
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M12 22c4-3 6-6.5 6-10a6 6 0 0 0-12 0c0 3.5 2 7 6 10z" />
-            </svg>
-          )}
-        />
-        <AboutModelCard
-          title="Pitcher walks allowed"
-          body="Poisson model for walks per SP start. Uses season BB rate, recent BB/9, opposing lineup walk rate, and expected batters faced. Outputs expected BB and over/under probabilities; calibrated independently on 2024 holdout data."
-          icon={(
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M4 12h16M4 8h10M4 16h14" />
-            </svg>
-          )}
-        />
-        <AboutModelCard
-          title="Pitcher hits allowed"
-          body="Poisson model for hits allowed per SP start. Inputs include SP xwOBA against, opposing lineup contact quality, park run factor, and expected batters faced. Outputs expected hits and over/under probabilities; calibrated independently on 2024 holdout data."
-          icon={(
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" />
-              <path d="M8 12h8" />
-            </svg>
-          )}
-        />
-        <AboutModelCard
-          title="Pitcher earned runs (ER)"
-          body="Poisson model for earned runs per SP start. Uses recent ER form, SP and lineup contact quality, park and umpire run environment, and expected innings. Outputs expected ER and over/under probabilities; calibrated independently on 2024 holdout data."
-          icon={(
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M12 3v18M7 8l5-5 5 5M7 16l5 5 5-5" />
-            </svg>
-          )}
-        />
-      </div>
-
-      <div
-        style={{
-          background: COL.card,
-          border: `1px solid ${COL.border}`,
-          borderLeft: `4px solid ${COL.model}`,
-          borderRadius: 12,
-          padding: "18px 22px",
-          marginBottom: 40,
-        }}
-      >
-        <p style={{ margin: 0, fontSize: 14, lineHeight: 1.65, color: "#9CA3AF" }}>
-          All predictions are model outputs, not guaranteed picks. The Hot Corner does not provide betting advice. Probabilities represent statistical estimates based on historical data — they will be wrong. Please wager responsibly.
-        </p>
-      </div>
-
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          fontSize: 13,
-          color: "#6B7280",
-        }}
-      >
-        <span>© 2026 The Hot Corner · contact@the-hot-corner.com</span>
-        <a
-          href="mailto:contact@the-hot-corner.com"
-          style={{ color: COL.model, fontWeight: 700, textDecoration: "none" }}
-        >
-          Get in touch
-        </a>
-      </div>
-    </div>
-  );
-}
-
 /* ------------------------------------------------------------------ */
 /*  Agent Chat Widget (Claude-powered assistant, bottom-right popup)  */
 /* ------------------------------------------------------------------ */
 
 const CHAT_SUGGESTIONS = [
-  "Who does the model like today?",
+  "Who does the model favor on this slate?",
   "How is the model doing this week?",
   "Explain this game",
   "Which games have the biggest edges?",
@@ -9243,13 +4886,12 @@ function renderInline(line, lineIndex) {
   return out;
 }
 
-function AgentChatWidget({ context }) {
+function AgentChatWidget({ context, open, setOpen }) {
   const isMobile = useIsMobile();
-  const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState(() => [
     {
       role: "assistant",
-      content: "Hi! I'm The Hot Corner assistant. Ask me about today's slate, why the model favors a team, or how it's been doing lately. ⚾\n\n*These are model outputs, not guaranteed picks — please wager responsibly.*",
+      content: "Hi! I'm The Hot Corner assistant. Ask me about the selected slate, why the model favors a team, or how it's been doing lately.\n\n*These are model outputs, not guaranteed picks — please wager responsibly.*",
     },
   ]);
   const [input, setInput] = useState("");
@@ -9300,7 +4942,7 @@ function AgentChatWidget({ context }) {
   return (
     <>
       {/* Floating launcher */}
-      <button
+      {!isMobile && <button
         type="button"
         aria-label={open ? "Close Hot Corner assistant" : "Open Hot Corner assistant"}
         onClick={() => setOpen(v => !v)}
@@ -9313,9 +4955,9 @@ function AgentChatWidget({ context }) {
           height: isMobile ? 52 : 58,
           borderRadius: "50%",
           border: "none",
-          background: `linear-gradient(135deg, ${COL.model} 0%, ${COL.accentGold} 100%)`,
-          color: "#111827",
-          boxShadow: "0 8px 24px rgba(245,158,11,0.4)",
+          background: "#0B162B", display:"grid", placeItems:"center",
+          color: "#0B1120",
+          boxShadow: "0 4px 16px rgba(11,22,43,.22)", outlineOffset: 3,
           cursor: "pointer",
           fontSize: 26,
           fontFamily: "inherit",
@@ -9323,20 +4965,24 @@ function AgentChatWidget({ context }) {
           transform: open ? "scale(0.95)" : "scale(1)",
         }}
       >
-        {open ? "×" : "⚾"}
-      </button>
+        {open ? <span style={{color:"white"}}>×</span> :
+          <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <path d="M7 4h18a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H15l-8 5v-5a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4Z" stroke="#fff" strokeWidth="1.8" strokeLinejoin="round"/>
+            <path d="M16 7.5 23 14l-7 6.5L9 14Z" fill="#F5A623"/><path d="M16 7.5v13L9 14Z" fill="#FDE0A3"/>
+          </svg>}
+      </button>}
 
       {open && (
-        <div
+        <div role="region" aria-label="Hot Corner assistant" onKeyDown={e=>{if(e.key==="Escape")setOpen(false)}}
           style={{
             position: "fixed",
-            bottom: isMobile ? 78 : 90,
+            bottom: isMobile ? "max(12px, env(safe-area-inset-bottom))" : 90,
             right: isMobile ? 12 : 20,
             zIndex: 2147482999,
             width: 380,
             maxWidth: "calc(100vw - 32px)",
             height: 560,
-            maxHeight: "calc(100vh - 120px)",
+            maxHeight: isMobile ? "calc(100dvh - 84px - env(safe-area-inset-bottom))" : "calc(100vh - 120px)",
             background: COL.card,
             borderRadius: 16,
             boxShadow: "0 24px 60px rgba(0,0,0,0.45)",
@@ -9376,7 +5022,7 @@ function AgentChatWidget({ context }) {
               style={{
                 background: "transparent",
                 border: "none",
-                color: "rgba(255,255,255,0.75)",
+                color: COL.textSecondary,
                 fontSize: 22,
                 cursor: "pointer",
                 padding: "0 4px",
@@ -9404,8 +5050,8 @@ function AgentChatWidget({ context }) {
                   maxWidth: "88%",
                   padding: "10px 13px",
                   borderRadius: m.role === "user" ? "14px 14px 4px 14px" : "14px 14px 14px 4px",
-                  background: m.role === "user" ? COL.model : COL.card,
-                  color: m.role === "user" ? "#111827" : COL.text,
+                  background: m.role === "user" ? "var(--color-accent-primary)" : COL.card,
+                  color: m.role === "user" ? "#0B1120" : COL.text,
                   border: m.role === "user" ? "none" : `1px solid ${COL.border}`,
                   fontSize: 13.5,
                   lineHeight: 1.5,
@@ -9439,7 +5085,7 @@ function AgentChatWidget({ context }) {
                 background: "rgba(239,68,68,0.08)",
                 border: "1px solid rgba(239,68,68,0.25)",
                 fontSize: 12,
-                color: "#b91c1c",
+                color: COL.negative,
               }}>
                 {error}
               </div>
@@ -9500,8 +5146,8 @@ function AgentChatWidget({ context }) {
               type="submit"
               disabled={sending || !input.trim()}
               style={{
-                background: COL.model,
-                color: "#fff",
+                background: "var(--color-accent-primary)",
+                color: "#0B162B",
                 border: "none",
                 borderRadius: 10,
                 padding: "0 14px",
@@ -9513,217 +5159,12 @@ function AgentChatWidget({ context }) {
               }}
             >Send</button>
           </form>
-          <div style={{ padding: "4px 12px 8px", background: "#fff", fontSize: 10, color: COL.textMuted, textAlign: "center" }}>
+          <div style={{ padding: "4px 12px 8px", background: COL.card, fontSize: 11, color: COL.textMuted, textAlign: "center" }}>
             Replies are model outputs, not betting advice.
           </div>
         </div>
       )}
     </>
-  );
-}
-
-function ScheduleDateStrip({ date, todayStr, onPick, refreshing, onManualRefresh, statusLine }) {
-  const dateInputRef = useRef(null);
-  const days = [-3, -2, -1, 0, 1, 2, 3];
-
-  const openDatePicker = () => {
-    const el = dateInputRef.current;
-    if (!el) return;
-    try {
-      el.showPicker();
-    } catch {
-      el.click();
-    }
-  };
-
-  const chevronBtn = (label, delta) => (
-    <button
-      type="button"
-      aria-label={label}
-      onClick={() => onPick(addDaysToYmd(date, delta))}
-      style={{
-        width: 28,
-        height: 28,
-        borderRadius: "50%",
-        border: "none",
-        background: "transparent",
-        color: "#6B7280",
-        cursor: "pointer",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        fontFamily: "inherit",
-        flexShrink: 0,
-        padding: 0,
-      }}
-    >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
-        {delta < 0 ? <path d="M15 18l-6-6 6-6" /> : <path d="M9 18l6-6-6-6" />}
-      </svg>
-    </button>
-  );
-
-  return (
-    <div style={{ width: "100%" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
-        {chevronBtn("Previous day", -1)}
-        {days.map((off, idx) => {
-          const d = addDaysToYmd(date, off);
-          const prevD = idx > 0 ? addDaysToYmd(date, days[idx - 1]) : null;
-          const isSel = off === 0;
-          return (
-            <button
-              key={d}
-              type="button"
-              onClick={() => onPick(d)}
-              style={{
-                minWidth: 44,
-                padding: "4px 6px 6px",
-                borderRadius: 8,
-                border: "none",
-                background: "transparent",
-                color: isSel ? COL.model : "#6B7280",
-                fontFamily: "inherit",
-                cursor: "pointer",
-                textAlign: "center",
-                flex: "0 0 auto",
-              }}
-            >
-              <div
-                style={{
-                  fontSize: 9,
-                  fontWeight: 700,
-                  letterSpacing: "0.08em",
-                  color: isSel ? COL.model : "#6B7280",
-                }}
-              >
-                {weekdayShort(d)}
-              </div>
-              <div
-                style={{
-                  fontSize: isSel ? 15 : 13,
-                  fontWeight: isSel ? 800 : 600,
-                  marginTop: 2,
-                  ...GAMES_MONO,
-                  color: isSel ? COL.model : "#9CA3AF",
-                }}
-              >
-                {dayStripNumberLabel(d, prevD)}
-              </div>
-            </button>
-          );
-        })}
-        {chevronBtn("Next day", 1)}
-      </div>
-
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          flexWrap: "wrap",
-          marginTop: 10,
-          paddingTop: 10,
-          borderTop: `1px solid ${COL.border}`,
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <input
-            ref={dateInputRef}
-            type="date"
-            value={date}
-            onChange={(e) => onPick(e.target.value)}
-            tabIndex={-1}
-            aria-hidden="true"
-            style={{
-              position: "absolute",
-              width: 1,
-              height: 1,
-              opacity: 0,
-              pointerEvents: "none",
-              overflow: "hidden",
-            }}
-          />
-          <button
-            type="button"
-            onClick={openDatePicker}
-            style={{
-              fontFamily: "inherit",
-              fontSize: 12,
-              fontWeight: 600,
-              padding: "6px 12px",
-              borderRadius: 8,
-              border: `1px solid ${COL.border}`,
-              background: COL.card,
-              color: "#9CA3AF",
-              cursor: "pointer",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-            }}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <rect x="3" y="4" width="18" height="18" rx="2" />
-              <path d="M16 2v4M8 2v4M3 10h18" />
-            </svg>
-            Jump to date
-          </button>
-          <button
-            type="button"
-            onClick={onManualRefresh}
-            disabled={!!refreshing}
-            title="Refresh games"
-            aria-label="Refresh games"
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: 8,
-              border: `1px solid ${COL.border}`,
-              background: COL.card,
-              color: "#9CA3AF",
-              cursor: refreshing ? "wait" : "pointer",
-              opacity: refreshing ? 0.6 : 1,
-              fontFamily: "inherit",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              padding: 0,
-            }}
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-              <path d="M21 3v6h-6" />
-            </svg>
-          </button>
-        </div>
-        {statusLine && (
-          <span
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 7,
-              fontSize: 12,
-              color: "#6B7280",
-              fontFamily: FONT_MONO,
-              marginLeft: "auto",
-              whiteSpace: "nowrap",
-            }}
-          >
-            <span
-              style={{
-                width: 6,
-                height: 6,
-                borderRadius: "50%",
-                background: COL.positive,
-                flexShrink: 0,
-              }}
-            />
-            {statusLine}
-          </span>
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -9758,10 +5199,6 @@ function resolveGamePitcher(gamePitchers, game, side) {
   });
 }
 
-function propPct(p) {
-  if (p == null || Number.isNaN(Number(p))) return "—";
-  return `${Math.round(Number(p) * 100)}%`;
-}
 
 function propPctNum(p) {
   if (p == null || Number.isNaN(Number(p))) return null;
@@ -9835,245 +5272,24 @@ const BATTER_PROP_DEFS = [
   { key: "p_walk", label: "Walk" },
 ];
 
-function propVsLeagueColor(pct, leagueAvg, invertColor = false) {
-  if (pct == null || leagueAvg == null) return COL.textMuted;
-  const diff = pct - leagueAvg;
-  if (invertColor) {
-    if (diff >= 5) return COL.negative;
-    if (diff <= -5) return COL.positive;
-    return COL.model;
-  }
-  if (diff >= 5) return COL.positive;
-  if (diff <= -5) return COL.negative;
-  return COL.model;
-}
-
-function propVsLeagueContext(pct, leagueAvg) {
-  if (pct == null) return `League avg ${leagueAvg}%`;
-  const diff = Math.round(pct - leagueAvg);
-  const absDiff = Math.abs(diff);
-  if (absDiff === 0) return `League avg ${leagueAvg}% · at league avg`;
-  if (diff > 0) return `League avg ${leagueAvg}% ↑ ${absDiff} pts above avg`;
-  return `League avg ${leagueAvg}% ↓ ${absDiff} pts below avg`;
-}
-
-function BatterPropBox({ label, prob, leagueAvg, invertColor = false }) {
-  const pct = propPctNum(prob);
-  const color = propVsLeagueColor(pct, leagueAvg, invertColor);
-  const barW = pct != null ? Math.max(2, Math.min(100, pct)) : 0;
-
-  return (
-    <div
-      style={{
-        padding: "12px 14px",
-        borderRadius: 10,
-        background: COL.card,
-        border: `1px solid ${COL.border}`,
-      }}
-    >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 6 }}>
-        <span style={{ fontSize: 12, fontWeight: 700, color: COL.textSecondary }}>{label}</span>
-        <span style={{ fontSize: 15, fontWeight: 900, color, fontVariantNumeric: "tabular-nums" }}>
-          {propPct(prob)}
-        </span>
-      </div>
-      <div style={{ height: 5, borderRadius: 3, background: COL.cardInner, overflow: "hidden", marginBottom: 6 }}>
-        <div style={{ height: "100%", width: `${barW}%`, background: color, borderRadius: 3, transition: "width 0.2s ease" }} />
-      </div>
-      <div style={{ fontSize: 10, color: COL.textMuted, lineHeight: 1.4, fontWeight: 600 }}>
-        {propVsLeagueContext(pct, leagueAvg)}
-      </div>
-    </div>
-  );
-}
-
-function ExpandedBatterCard({ batter, teamTitle }) {
-  const platoon = batter.platoon_advantage;
-  const hasPlatoonAdv = platoon === 1 || platoon === "1";
-  const hasPlatoonDis = platoon === -1 || platoon === "-1";
-
-  return (
-    <div>
-      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginBottom: 12 }}>
-        <div style={{ fontSize: 14, fontWeight: 900, color: COL.text }}>
-          {batter.batter_name} · {teamTitle} · #{displayBattingOrder(batter)}
-        </div>
-        {hasPlatoonAdv && (
-          <span style={{
-            fontSize: 10,
-            fontWeight: 800,
-            letterSpacing: "0.04em",
-            textTransform: "uppercase",
-            padding: "3px 10px",
-            borderRadius: 999,
-            background: "rgba(34,197,94,0.15)",
-            color: COL.positive,
-            border: "1px solid rgba(34,197,94,0.35)",
-          }}>
-            Platoon advantage
-          </span>
-        )}
-        {hasPlatoonDis && (
-          <span style={{
-            fontSize: 10,
-            fontWeight: 800,
-            letterSpacing: "0.04em",
-            textTransform: "uppercase",
-            padding: "3px 10px",
-            borderRadius: 999,
-            background: "rgba(239,68,68,0.12)",
-            color: COL.negative,
-            border: "1px solid rgba(239,68,68,0.35)",
-          }}>
-            Platoon disadvantage
-          </span>
-        )}
-      </div>
-      <div style={{ fontSize: 12, color: COL.textSecondary, marginBottom: 14 }}>
-        vs {batter.sp_name || "TBD"}
-      </div>
-
-      <div style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-        gap: 10,
-        marginBottom: 14,
-      }}
-      >
-        {BATTER_PROP_DEFS.map(({ key, label, invertColor }) => (
-          <BatterPropBox
-            key={key}
-            label={label}
-            prob={batter[key]}
-            leagueAvg={BATTER_PROP_LEAGUE_AVG[key]}
-            invertColor={invertColor}
-          />
-        ))}
-      </div>
-
-      <div style={{ height: 1, background: COL.border, marginBottom: 12 }} />
-
-      <div style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-        gap: 12,
-      }}
-      >
-        {[
-          {
-            label: "Season xwOBA",
-            value: batter.batter_xwoba_season != null ? Number(batter.batter_xwoba_season).toFixed(3) : "—",
-          },
-          {
-            label: "30-day hit rate",
-            value: batter.batter_hit_rate_30d != null ? Number(batter.batter_hit_rate_30d).toFixed(3) : "—",
-          },
-          {
-            label: "Matchup score",
-            value: batter.matchup_score != null ? Number(batter.matchup_score).toFixed(3) : "—",
-          },
-        ].map(({ label, value }) => (
-          <div
-            key={label}
-            style={{
-              padding: "10px 12px",
-              borderRadius: 8,
-              background: COL.card,
-              border: `1px solid ${COL.border}`,
-              textAlign: "center",
-            }}
-          >
-            <div style={{ fontSize: 10, fontWeight: 800, color: COL.textMuted, letterSpacing: "0.06em", textTransform: "uppercase", marginBottom: 4 }}>
-              {label}
-            </div>
-            <div style={{ fontSize: 16, fontWeight: 900, color: COL.text, fontVariantNumeric: "tabular-nums", fontFamily: FONT_MONO }}>
-              {value}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function PitcherPropOuRows({ pitcher, rows, barHeight = 4 }) {
-  return rows.map(({ label, key }) => {
-    const pct = propPctNum(pitcher[key]);
-    const w = pct != null ? Math.max(2, Math.min(100, pct)) : 0;
-    return (
-      <div key={key} style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 2, fontSize: 10 }}>
-        <span style={{ width: 58, color: COL.textSecondary, fontWeight: 700 }}>{label}</span>
-        <div style={{ flex: 1, height: barHeight, borderRadius: 2, background: COL.cardInner, overflow: "hidden" }}>
-          <div style={{ height: "100%", width: `${w}%`, background: ouLineColor(pct) === COL.positive ? COL.positive : ouLineColor(pct) === COL.negative ? COL.negative : COL.model, borderRadius: 2 }} />
-        </div>
-        <span style={{ width: 32, textAlign: "right", fontWeight: 800, color: ouLineColor(pct), fontVariantNumeric: "tabular-nums" }}>
-          {propPct(pitcher[key])}
-        </span>
-      </div>
-    );
-  });
-}
-
-const PITCHER_DEFAULT_EXPECTED_IP = 5.5;
-
-function pitcherExpectedIp(pitcher) {
-  const ip = Number(pitcher?.expected_ip);
-  return Number.isFinite(ip) && ip > 0 ? ip : PITCHER_DEFAULT_EXPECTED_IP;
-}
-
-function pitcherPerNine(count, expectedIp) {
-  const total = Number(count);
-  const ip = Number(expectedIp);
-  if (!Number.isFinite(total) || !Number.isFinite(ip) || ip <= 0) return null;
-  return (total / ip) * 9;
-}
-
-function pitcherLineThreshold(row) {
-  const m = String(row?.label || "").match(/([\d.]+)/);
-  return m ? parseFloat(m[1]) : null;
-}
-
-function pickPickemLineRow(rows, pitcher) {
-  let best = null;
-  for (const row of rows) {
-    const pct = propPctNum(pitcher[row.key]);
-    if (pct == null) continue;
-    const dist = Math.abs(pct - 50);
-    if (!best || dist < best.dist) best = { row, dist };
-  }
-  return best?.row || rows[Math.floor(rows.length / 2)] || rows[0] || null;
-}
-
-function pickThreeLineRows(rows, lambdaValue, pitcher) {
-  const lam = Number(lambdaValue);
-  const enriched = rows
-    .map((row) => ({ row, thresh: pitcherLineThreshold(row), pct: propPctNum(pitcher[row.key]) }))
-    .filter((x) => x.thresh != null && x.pct != null);
-  if (!enriched.length) return rows.slice(0, 3);
-
-  const below = enriched.filter((x) => x.thresh < lam).sort((a, b) => b.thresh - a.thresh)[0]?.row;
-  const above = enriched.filter((x) => x.thresh >= lam).sort((a, b) => a.thresh - b.thresh)[0]?.row;
-  const pickem = pickPickemLineRow(rows, pitcher);
-
-  const picked = [];
-  const add = (row) => {
-    if (row && !picked.some((p) => p.key === row.key)) picked.push(row);
-  };
-  add(below);
-  add(pickem);
-  add(above);
-  if (picked.length < 3) {
-    const byDist = [...enriched].sort((a, b) => {
-      const da = Number.isFinite(lam) ? Math.abs(a.thresh - lam) : Math.abs(a.pct - 50);
-      const db = Number.isFinite(lam) ? Math.abs(b.thresh - lam) : Math.abs(b.pct - 50);
-      return da - db;
-    });
-    for (const { row } of byDist) {
-      add(row);
-      if (picked.length >= 3) break;
-    }
-  }
-  return picked.sort((a, b) => pitcherLineThreshold(a) - pitcherLineThreshold(b));
+function ExpandedBatterCard({batter,teamTitle,opponent}) {
+  const platoon=Number(batter.platoon_advantage);
+  return <section className="pl-profile">
+    <strong>{batter.batter_name} · {teamTitle} · #{displayBattingOrder(batter)}</strong>
+    <p>Facing {opponent || batter.sp_name || "TBD"}
+      {platoon===1?" · Platoon advantage":platoon===-1?" · Platoon disadvantage":""}</p>
+    <dl>{[["Season xwOBA",batter.batter_xwoba_season],["30-day hit rate",batter.batter_hit_rate_30d],
+      ["Matchup score",batter.matchup_score]].map(([label,v])=>
+      <div key={label}><dt>{label}</dt><dd>{displayNum(v,3)}</dd></div>)}</dl>
+    <div className="pl-prob"><span>Event</span><span>Model</span><span>Reference</span><span>Gap</span></div>
+    {BATTER_PROP_DEFS.map(({key,label})=>{
+      const pct=gameNum(batter[key])==null?null:propPctNum(batter[key]);
+      const ref=BATTER_PROP_LEAGUE_AVG[key];
+      return <div className="pl-prob" key={key}><span>{label}</span><b>{pctText(pct)}</b>
+        <span>{ref}%</span><span>{pct==null?"—":signedText(pct-ref)+" pp"}</span></div>;
+    })}
+    <p>Reference percentages are fixed benchmarks. Gaps are in percentage points.</p>
+  </section>;
 }
 
 function parsePitcherIp(ip) {
@@ -10101,161 +5317,8 @@ function formatPitcherStatActual(value, label) {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
-function pitcherActualDirectionColor(expected, actual, tolerance = 0.5) {
-  const exp = Number(expected);
-  const act = Number(actual);
-  if (!Number.isFinite(exp) || !Number.isFinite(act)) return COL.text;
-  const diff = act - exp;
-  if (Math.abs(diff) < tolerance) return "#9CA3AF";
-  return diff > 0 ? "#F59E0B" : "#60A5FA";
-}
-
-function PitcherSummaryStatBox({ label, expected, actual, perNine, emphasize = false }) {
-  const expNum = Number(expected);
-  const expStr = Number.isFinite(expNum) ? expNum.toFixed(1) : "—";
-  const actNum = actual != null ? Number(actual) : null;
-  const hasActual = actNum != null && Number.isFinite(actNum);
-  const tolerance = label === "IP" ? 0.34 : 0.5;
-  const perNineTip = perNine != null && Number.isFinite(Number(perNine))
-    ? `${Number(perNine).toFixed(1)} per 9 IP`
-    : undefined;
-
-  return (
-    <div
-      title={perNineTip}
-      style={{
-        flex: emphasize ? "1.15 1 0" : "1 1 0",
-        minWidth: emphasize ? 80 : 72,
-        minHeight: hasActual ? 108 : 76,
-        padding: "10px 12px",
-        borderRadius: 10,
-        background: emphasize ? "rgba(255,255,255,0.06)" : COL.cardInner,
-        border: `1px solid ${COL.border}`,
-        boxShadow: emphasize ? "inset 0 0 0 1px rgba(255,255,255,0.04)" : "none",
-        display: "flex",
-        flexDirection: "column",
-      }}
-    >
-      <div style={{
-        fontSize: 10,
-        fontWeight: 800,
-        color: COL.textMuted,
-        letterSpacing: "0.1em",
-        textTransform: "uppercase",
-        marginBottom: 4,
-      }}
-      >
-        {label}
-      </div>
-      <div style={{
-        fontSize: 9,
-        fontWeight: 700,
-        color: "#6B7280",
-        letterSpacing: "0.06em",
-        marginBottom: 2,
-      }}
-      >
-        projected
-      </div>
-      <div style={{
-        fontSize: emphasize ? 24 : 22,
-        fontWeight: 900,
-        color: COL.text,
-        fontVariantNumeric: "tabular-nums",
-        lineHeight: 1.05,
-      }}
-      >
-        {expStr}
-      </div>
-      {hasActual ? (
-        <>
-          <div style={{ height: 1, background: COL.border, margin: "8px 0 6px", opacity: 0.7 }} />
-          <div style={{
-            fontSize: 9,
-            fontWeight: 700,
-            color: "#6B7280",
-            letterSpacing: "0.06em",
-            marginBottom: 2,
-          }}
-          >
-            actual
-          </div>
-          <div style={{
-            fontSize: emphasize ? 20 : 18,
-            fontWeight: 900,
-            color: pitcherActualDirectionColor(expNum, actNum, tolerance),
-            fontVariantNumeric: "tabular-nums",
-            lineHeight: 1.05,
-          }}
-          >
-            {formatPitcherStatActual(actNum, label)}
-          </div>
-        </>
-      ) : null}
-    </div>
-  );
-}
-
-function PitcherPropLineBlock({
-  propId,
-  headline,
-  rows,
-  lambdaValue,
-  pitcher,
-  accentText,
-  expanded,
-  onToggle,
-}) {
-  if (lambdaValue == null && !rows.some(({ key }) => pitcher[key] != null)) return null;
-  const pickemRow = pickPickemLineRow(rows, pitcher);
-  const displayRows = expanded ? pickThreeLineRows(rows, lambdaValue, pitcher) : (pickemRow ? [pickemRow] : []);
-  if (!displayRows.length) return null;
-
-  return (
-    <div style={{ marginBottom: 10 }}>
-      <div style={{ fontSize: 12, fontWeight: 800, color: COL.text, marginBottom: 4, fontVariantNumeric: "tabular-nums" }}>
-        {headline}
-      </div>
-      <PitcherPropOuRows pitcher={pitcher} rows={displayRows} />
-      <button
-        type="button"
-        onClick={() => onToggle(propId)}
-        style={{
-          marginTop: 2,
-          padding: 0,
-          border: "none",
-          background: "none",
-          cursor: "pointer",
-          fontSize: 10,
-          fontWeight: 700,
-          color: accentText,
-          letterSpacing: "0.02em",
-        }}
-      >
-        {expanded ? "Show fewer lines" : "Show all lines"}
-      </button>
-    </div>
-  );
-}
-
-function PitcherPropCard({ pitcher, teamName, theme, oppSpName, liveActuals = null }) {
-  const [expandedProps, setExpandedProps] = useState({});
-  if (!pitcher) {
-    return (
-      <div style={{ flex: 1, minWidth: 0, borderRadius: 12, border: `1px solid ${COL.border}`, background: COL.card, padding: 20, color: COL.textMuted, fontSize: 13 }}>
-        No pitcher data
-      </div>
-    );
-  }
-  const th = theme || { primary: COL.model, soft: COL.cardInner, stroke: COL.border };
-  const accentText = teamAccentText(th);
-  const expectedIp = pitcherExpectedIp(pitcher);
-  const kPer9 = pitcherPerNine(pitcher.lambda_k, expectedIp);
-  const bbPer9 = pitcherPerNine(pitcher.lambda_walks, expectedIp);
-  const hitsPer9 = pitcherPerNine(pitcher.lambda_hits, expectedIp);
-  const erPer9 = pitcherPerNine(pitcher.lambda_er, expectedIp);
-  const toggleProp = (id) => setExpandedProps((cur) => ({ ...cur, [id]: !cur[id] }));
-
+function PitcherPropCard({ pitcher, teamName, oppSpName, liveActuals, gameFinished, projectionOnly=false }) {
+  if(!pitcher) return <div className="hc-panel pl-empty">{teamName} · No starter projections</div>;
   const kRows = [
     { label: "Over 3.5", key: "p_over_3_5" },
     { label: "Over 4.5", key: "p_over_4_5" },
@@ -10285,105 +5348,41 @@ function PitcherPropCard({ pitcher, teamName, theme, oppSpName, liveActuals = nu
     { label: "Over 5.5", key: "p_er_over_5_5" },
   ];
 
-  const fmtLambda = (v) => (v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(1) : "—");
 
-  return (
-    <div style={{
-      flex: 1,
-      minWidth: 0,
-      borderRadius: 12,
-      border: `1px solid ${COL.border}`,
-      background: COL.card,
-      boxShadow: "0 4px 16px rgba(15,23,42,0.07)",
-      overflow: "hidden",
-    }}
-    >
-      <div style={{ height: 2, background: th.primary }} />
-      <div style={{ padding: "12px 14px", background: "#1F2937", borderBottom: `1px solid ${COL.border}` }}>
-        <div style={{ fontSize: 17, fontWeight: 900, color: COL.text, letterSpacing: "-0.02em" }}>
-          {pitcher.pitcher_name || "SP TBD"}
-        </div>
-        <div style={{ fontSize: 12, color: COL.text, marginTop: 3 }}>{teamName}</div>
-        {oppSpName && (
-          <div style={{ fontSize: 10, color: COL.textMuted, marginTop: 4 }}>vs {oppSpName}</div>
-        )}
-      </div>
-      <div style={{ padding: "12px 14px" }}>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
-          <PitcherSummaryStatBox
-            label="IP"
-            expected={expectedIp}
-            actual={liveActuals?.ip}
-            emphasize
-          />
-          <PitcherSummaryStatBox
-            label="K"
-            expected={pitcher.lambda_k}
-            actual={liveActuals?.k}
-            perNine={kPer9}
-          />
-          <PitcherSummaryStatBox
-            label="BB"
-            expected={pitcher.lambda_walks}
-            actual={liveActuals?.bb}
-            perNine={bbPer9}
-          />
-          <PitcherSummaryStatBox
-            label="H"
-            expected={pitcher.lambda_hits}
-            actual={liveActuals?.hits}
-            perNine={hitsPer9}
-          />
-          <PitcherSummaryStatBox
-            label="ER"
-            expected={pitcher.lambda_er}
-            actual={liveActuals?.er}
-            perNine={erPer9}
-          />
-        </div>
-        <PitcherPropLineBlock
-          propId="k"
-          headline={`Expected K ${fmtLambda(pitcher.lambda_k)}`}
-          rows={kRows}
-          lambdaValue={pitcher.lambda_k}
-          pitcher={pitcher}
-          accentText={accentText}
-          expanded={!!expandedProps.k}
-          onToggle={toggleProp}
-        />
-        <PitcherPropLineBlock
-          propId="bb"
-          headline={`Expected BB ${fmtLambda(pitcher.lambda_walks)}`}
-          rows={walkRows}
-          lambdaValue={pitcher.lambda_walks}
-          pitcher={pitcher}
-          accentText={accentText}
-          expanded={!!expandedProps.bb}
-          onToggle={toggleProp}
-        />
-        <PitcherPropLineBlock
-          propId="hits"
-          headline={`Expected Hits ${fmtLambda(pitcher.lambda_hits)}`}
-          rows={hitRows}
-          lambdaValue={pitcher.lambda_hits}
-          pitcher={pitcher}
-          accentText={accentText}
-          expanded={!!expandedProps.hits}
-          onToggle={toggleProp}
-        />
-        <PitcherPropLineBlock
-          propId="er"
-          headline={`Expected ER ${fmtLambda(pitcher.lambda_er)}`}
-          rows={erRows}
-          lambdaValue={pitcher.lambda_er}
-          pitcher={pitcher}
-          accentText={accentText}
-          expanded={!!expandedProps.er}
-          onToggle={toggleProp}
-        />
-      </div>
-    </div>
-  );
+  const ip=gameNum(pitcher.expected_ip);
+  const stats=[
+    ["IP","Innings pitched",ip,"ip",[]],
+    ["K","Strikeouts",pitcher.lambda_k,"k",kRows],
+    ["BB","Walks",pitcher.lambda_walks,"bb",walkRows],
+    ["H","Hits allowed",pitcher.lambda_hits,"hits",hitRows],
+    ["ER","Earned runs",pitcher.lambda_er,"er",erRows]
+  ];
+  const bar=({label,prob})=><span className="pl-bar" key={label}>
+    <span>{label}</span><span aria-hidden="true"><i style={{width:prob*100+"%"}}/></span>
+    <b>{Math.round(prob*100)}%</b>
+  </span>;
+  return <section className="hc-panel pl-starter" tabIndex={-1} id={"pl-p-"+pitcher.game_id+"-"+pitcher.pitcher_name}>
+    <header><Logo team={teamName} size={38}/><div><strong>{pitcher.pitcher_name}</strong>
+      <small>{teamName}{oppSpName && " · Opposing starter: "+oppSpName}</small></div></header>
+    <table><thead><tr><th>Stat</th><th>Projected</th>{!projectionOnly&&<th>Actual</th>}<th>Model probability</th></tr></thead>
+      <tbody>{stats.map(([key,label,v,actual,rows])=>{
+        const [main,...others]=availableLines(pitcher,rows);
+        const result=liveActuals?.[actual];
+        return <tr key={key}><th><abbr title={label}>{key}</abbr></th>
+          <td>{displayNum(v)}{key==="IP"&&v!=null&&<small>decimal</small>}</td>
+          {!projectionOnly&&<td>{result==null?"—":formatPitcherStatActual(result,key)}
+            {main&&<small>{lineOutcome(main.label,result,gameFinished)}</small>}</td>}
+          <td>{!others.length?(main?bar(main):"—"):<details><summary aria-label={label+" probability lines"}>{bar(main)}</summary>
+              {others.sort((a,b)=>parseFloat(a.label.slice(5))-parseFloat(b.label.slice(5))).map(bar)}
+            </details>}
+          </td></tr>;
+      })}</tbody>
+    </table>
+    <details className="pl-more"><summary>Pitcher profile · Rates per nine innings</summary>
+      <div>{stats.slice(1).map(([key,,v])=><span key={key}>{key}/9 <b>{ip>0 && gameNum(v)!=null?displayNum(9*v/ip):"—"}</b></span>)}</div>
+      <p>Projected IP uses decimal innings. Actual IP uses baseball notation. Each main line has the available probability closest to 50%.</p>
+    </details>
+  </section>;
 }
 
 function formatScrollerDateLabel(dateStr) {
@@ -10409,25 +5408,25 @@ function playersScrollerStatus(g, liveRow) {
   const detailed = liveRow?.status ?? g.status ?? "";
   const abstract = liveRow?.abstractGameState ?? null;
   const coded = liveRow?.codedGameState ?? null;
-  const gameFinished = isMlbGameFinished(detailed, abstract, coded);
   const gamePostponed = isPostponedOrCancelled(detailed, abstract);
+  const gameFinished = !gamePostponed && isMlbGameFinished(detailed, abstract, coded);
   const gameLive = !gameFinished && !gamePostponed && (isLiveStatus(detailed) || isLiveStatus(g.status));
 
   if (gamePostponed) return { label: "PPD", color: COL.textMuted, live: false };
-  if (gameFinished) return { label: "FINAL", color: "#9CA3AF", live: false };
+  if (gameFinished) return { label: "FINAL", color: "var(--hc-muted)", live: false };
   if (gameLive) {
     const inn = playersScrollerInningLabel(liveRow);
     return { label: inn || "LIVE", color: COL.negative, live: true };
   }
   if (detailed.toLowerCase().includes("warmup")) {
-    return { label: "WARMUP", color: "#9CA3AF", live: false };
+    return { label: "WARMUP", color: "var(--hc-muted)", live: false };
   }
   if (detailed.toLowerCase().includes("delayed")) {
     return { label: "DELAY", color: COL.model, live: false };
   }
   const parts = formatFirstPitchParts(g.first_pitch_utc);
   if (parts?.et) {
-    return { label: parts.et.toUpperCase(), color: "#9CA3AF", live: false };
+    return { label: parts.et.toUpperCase(), color: "var(--hc-muted)", live: false };
   }
   return { label: "TBD", color: COL.textMuted, live: false };
 }
@@ -10441,100 +5440,6 @@ function scrollerFinalScores(g, liveRow) {
   const home = pickFinishedGameRuns(liveRow?.homeRuns, g.home_runs);
   if (away == null || home == null) return null;
   return { away: Number(away), home: Number(home) };
-}
-
-function gradeModelEdge(edge, games, live) {
-  if (!edge?.game_id || !games?.length) return null;
-  const game = games.find((g) => String(g.game_id) === String(edge.game_id));
-  if (!game) return null;
-  const liveRow = live?.[game.game_id];
-  const detailed = liveRow?.status ?? game.status ?? "";
-  const abstract = liveRow?.abstractGameState ?? null;
-  const coded = liveRow?.codedGameState ?? null;
-  if (!isMlbGameFinished(detailed, abstract, coded)) return null;
-
-  const awayRuns = pickFinishedGameRuns(liveRow?.awayRuns, game.away_runs);
-  const homeRuns = pickFinishedGameRuns(liveRow?.homeRuns, game.home_runs);
-  if (awayRuns == null || homeRuns == null) return null;
-  if (Number(awayRuns) === Number(homeRuns)) return "push";
-
-  const awayWon = Number(awayRuns) > Number(homeRuns);
-  const edgeType = (edge.type || "").toLowerCase();
-
-  if (edgeType === "total") {
-    const totalRuns = Number(awayRuns) + Number(homeRuns);
-    const line = edge.comparison_value_num != null ? Number(edge.comparison_value_num) : null;
-    if (line == null || !Number.isFinite(line)) return null;
-    const side = (edge.direction || "over").toLowerCase();
-    if (Math.abs(totalRuns - line) < 0.01) return "push";
-    if (side === "over") return totalRuns > line ? "hit" : "miss";
-    return totalRuns < line ? "hit" : "miss";
-  }
-
-  const title = edge.title || edge.pick_description || "";
-  const pickTeam = title.includes(" — ") ? title.split(" — ").pop().trim() : null;
-  if (!pickTeam) return null;
-
-  if (lineupBatterMatches(game.home_team, pickTeam) || pickTeam === game.home_team) {
-    return awayWon ? "miss" : "hit";
-  }
-  if (lineupBatterMatches(game.away_team, pickTeam) || pickTeam === game.away_team) {
-    return awayWon ? "hit" : "miss";
-  }
-  return null;
-}
-
-function EdgeGradeMark({ result, size = 20 }) {
-  if (!result) return null;
-  if (result === "push") {
-    return (
-      <span
-        aria-label="Push"
-        title="Push"
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          width: size,
-          height: size,
-          borderRadius: "50%",
-          background: "rgba(107,114,128,0.18)",
-          color: COL.textMuted,
-          border: "1.5px solid rgba(107,114,128,0.45)",
-          fontSize: size * 0.55,
-          fontWeight: 900,
-          lineHeight: 1,
-          flexShrink: 0,
-        }}
-      >
-        —
-      </span>
-    );
-  }
-  const isHit = result === "hit";
-  return (
-    <span
-      aria-label={isHit ? "Hit" : "Miss"}
-      title={isHit ? "Prediction hit" : "Prediction missed"}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        width: size,
-        height: size,
-        borderRadius: "50%",
-        background: isHit ? "rgba(34,197,94,0.18)" : "rgba(239,68,68,0.18)",
-        color: isHit ? COL.positive : COL.negative,
-        border: `1.5px solid ${isHit ? "rgba(22,163,74,0.45)" : "rgba(220,38,38,0.45)"}`,
-        fontSize: size * 0.55,
-        fontWeight: 900,
-        lineHeight: 1,
-        flexShrink: 0,
-      }}
-    >
-      {isHit ? "✓" : "✕"}
-    </span>
-  );
 }
 
 function PlayersGameScroller({ games, live, selectedGameId, onSelectGame, scheduleDate }) {
@@ -10572,7 +5477,7 @@ function PlayersGameScroller({ games, live, selectedGameId, onSelectGame, schedu
             justifyContent: "center",
             padding: "10px 12px",
             borderRight: `1px solid ${COL.border}`,
-            background: "#0D1420",
+            background: "var(--hc-stripe)",
             minWidth: 52,
           }}
         >
@@ -10692,14 +5597,119 @@ function PlayersGameScroller({ games, live, selectedGameId, onSelectGame, schedu
   );
 }
 
-function PlayersTab({ games, batters, pitchers, loading, selectedGameId, onSelectGame, live, scheduleDate }) {
-  const isMobile = useIsMobile();
+const pitcherColumns=[
+  ["lambda_k","K","Strikeouts"],["expected_ip","IP","Decimal innings"],
+  ["lambda_walks","BB","Walks"],["lambda_hits","H","Hits allowed"],["lambda_er","ER","Earned runs"]
+];
+const batterColumns=BATTER_PROP_DEFS.map(({key,label},i)=>[key,["Hit","2+ H","HR","K","2+ TB","BB"][i],label]);
+
+function PlayerRankings({games,batters,pitchers,pitching,onMatchup}){
+  const compact=useIsMobile(820);
+  const columns=pitching?pitcherColumns:batterColumns;
+  const [sort,setSort]=useState({stat:columns[0][0],asc:false});
+  const [filters,setFilters]=useState({query:"",team:"",status:""});
+  const [selected,select]=useState(null);
+  const bind=k=>({value:filters[k],onChange:event=>setFilters({...filters,[k]:event.target.value})});
+  const entries=useMemo(()=>games.flatMap(g=>{
+    const staff=pitchers.filter(p=>String(p.game_id)===String(g.game_id));
+    const lineup=prepareGameBatterLineups(batters,g.game_id);
+    const sp={home:resolveGamePitcher(staff,g,"home"),away:resolveGamePitcher(staff,g,"away")};
+    return ["away","home"].flatMap(side=>{
+      const opp=side==="away"?"home":"away";
+      return (pitching?[sp[side]].filter(Boolean):lineup[side]).map(p=>({
+        id:[g.game_id,side,p.pitcher_id??p.batter_id??p.pitcher_name??p.batter_name].join("/"),
+        player:p,name:(pitching?p.pitcher_name:p.batter_name)||"Unknown",
+        team:g[side+"_team"],opponent:sp[opp]?.pitcher_name||g[opp+"_sp_name"],
+        status:isLineupConfirmed(p)?"Confirmed":"Projected",game:g
+      }));
+    });
+  }),[games,batters,pitchers,pitching]);
+  const rows=rankedPlayers(entries,{...filters,...sort});
+  const teams=[...new Set(entries.map(r=>r.team))].sort();
+  const ranking=columns.find(c=>c[0]===sort.stat)[2];
+  const visible=compact?columns.filter(([key])=>key===sort.stat):columns;
+  const chosen=rows.find(r=>r.id===selected);
+  const format=v=>gameNum(v)==null?"—":pitching?displayNum(v):pctText(v*100);
+  return <section className="pr-board">
+    <div className="pr-filter">
+      <input type="search" placeholder="Search players" aria-label="Search rankings" {...bind("query")}/>
+      <select aria-label="Team" {...bind("team")}><option value="">All teams</option>
+        {teams.map(t=><option key={t}>{t}</option>)}</select>
+      {!pitching&&<select aria-label="Lineup status" {...bind("status")}><option value="">All lineups</option>
+        <option>Confirmed</option><option>Projected</option></select>}
+      <button onClick={()=>setFilters({team:"",query:"",status:""})}>Reset filters</button>
+    </div>
+    {compact&&<div className="pr-sort">
+      <select aria-label="Rank players by" value={sort.stat} onChange={e=>setSort({stat:e.target.value,asc:false})}>
+        {columns.map(([key,label,title])=><option key={key} value={key}>{title}</option>)}
+      </select>
+      <button onClick={()=>setSort({...sort,asc:!sort.asc})}>{sort.asc?"Lowest ↑":"Highest ↓"}</button>
+    </div>}
+    <p className="pl-hint" aria-live="polite">{rows.length} of {entries.length} projections · {ranking}, {sort.asc?"lowest":"highest"} first · Select a player for their profile</p>
+    {chosen&&<div className="pr-detail hc-panel">
+      <div><button onClick={()=>onMatchup(chosen)}>View matchup →</button>
+        <button onClick={()=>select(null)}>Close profile</button></div>
+      {pitching?<PitcherPropCard key={chosen.id} pitcher={chosen.player} teamName={chosen.team} oppSpName={chosen.opponent} projectionOnly/>:
+        <ExpandedBatterCard batter={chosen.player} teamTitle={chosen.team} opponent={chosen.opponent}/>}
+    </div>}
+    {!rows.length?<p className="hc-panel pl-empty">{entries.length?"No matches. Try changing the filters.":"No projections available for this date."}</p>:
+      <div className="hc-panel pr-scroll" tabIndex={0} role="region" aria-label="Sortable player rankings">
+        <table><thead><tr><th>#</th><th>Player</th>{!compact&&<th>Matchup</th>}
+          {visible.map(([key,label,title])=><th key={key} aria-sort={sort.stat===key?(sort.asc?"ascending":"descending"):"none"}>
+            <button title={title} aria-label={"Sort by "+title} onClick={()=>setSort({stat:key,asc:key===sort.stat&&!sort.asc})}>
+              {label} {sort.stat===key?(sort.asc?"↑":"↓"):"↕"}</button></th>)}</tr></thead>
+          <tbody>{rows.map((r,i)=><tr key={r.id} data-open={r===chosen}>
+            <td>{gameNum(r.player[sort.stat])==null?"—":i+1}</td>
+            <th scope="row"><button aria-expanded={r===chosen} onClick={()=>{
+              select(r===chosen?null:r.id);
+              if(r!==chosen)requestAnimationFrame(()=>document.querySelector(".pr-detail")?.scrollIntoView({block:"nearest"}));
+            }}><Logo team={r.team} size={28}/><span>{r.name}<small>{teamAbbr(r.team)} · {pitching?"Starter":r.status}</small>
+              {compact&&<small>{teamAbbr(r.game.away_team)} @ {teamAbbr(r.game.home_team)} · {formatFirstPitchET(r.game.first_pitch_utc)}</small>}</span> ›</button></th>
+            {!compact&&<td>{teamAbbr(r.game.away_team)} @ {teamAbbr(r.game.home_team)}<small>{formatFirstPitchET(r.game.first_pitch_utc)}</small></td>}
+            {visible.map(([key])=><td key={key} data-sorted={sort.stat===key}>{format(r.player[key])}</td>)}
+          </tr>)}</tbody>
+        </table>
+      </div>}
+  </section>;
+}
+
+function playerRows(rows) {
+  return Array.isArray(rows) ? rows.filter(row => row?.game_id != null) : [];
+}
+
+class PlayersBoundary extends Component {
+  state = { error: null };
+  static getDerivedStateFromError(error) {
+    return { error: String(error?.message || error || "Unknown render error") };
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return <Notice title="Couldn’t display player projections" retry={() => {
+      this.props.reload();
+      this.setState({error:null});
+    }}>
+      <span style={{overflowWrap:"anywhere"}}>Error details · {this.state.error}</span>
+    </Notice>;
+  }
+}
+
+function PlayersTab(props) {
+  if (props.loading) return <p role="status">Loading player projections…</p>;
+  if (!props.games?.length) return <p role="status">No games scheduled for this date.</p>;
+  return <PlayerContent {...props} batters={playerRows(props.batters)} pitchers={playerRows(props.pitchers)}/>;
+}
+
+function PlayerContent({ games, batters, pitchers, loading, selectedGameId, onSelectGame, live, scheduleDate }) {
+  const isMobile = useIsMobile(1060);
   const [expandedBatterId, setExpandedBatterId] = useState(null);
 
-  const activeGameId = selectedGameId ?? (games[0]?.game_id ?? null);
+  const [query,setQuery]=useState("");
+  const [view,setView]=useState("All");
+  const [mode,setMode]=useState("Game matchups");
+  const activeGameId=games.find(g=>String(g.game_id)===String(selectedGameId))?.game_id ?? games[0]?.game_id ?? null;
   const activeGame = games.find((g) => String(g.game_id) === String(activeGameId));
 
-  const { home: homeBatters, away: awayBatters, all: gameBatters } = useMemo(
+  const { home: homeBatters, away: awayBatters } = useMemo(
     () => prepareGameBatterLineups(batters, activeGameId),
     [batters, activeGameId],
   );
@@ -10720,8 +5730,8 @@ function PlayersTab({ games, batters, pitchers, loading, selectedGameId, onSelec
   const detailed = liveRow?.status ?? activeGame?.status ?? "";
   const abstract = liveRow?.abstractGameState ?? null;
   const coded = liveRow?.codedGameState ?? null;
-  const gameFinished = isMlbGameFinished(detailed, abstract, coded);
   const gamePostponed = isPostponedOrCancelled(detailed, abstract);
+  const gameFinished = !gamePostponed && isMlbGameFinished(detailed, abstract, coded);
   const gameLive = !gameFinished && !gamePostponed && (isLiveStatus(detailed) || isLiveStatus(activeGame?.status));
   const showBoxScore = gameLive || gameFinished;
   const gameFeed = useMlbGameFeed(activeGameId, showBoxScore, gameLive);
@@ -10745,42 +5755,74 @@ function PlayersTab({ games, batters, pitchers, loading, selectedGameId, onSelec
     );
   }
 
-  if (!gameBatters.length && !gamePitchers.length) {
-    return (
-      <p style={{ color: COL.textSecondary, fontSize: 14, textAlign: "center", marginTop: "3rem" }}>
-        Player prop predictions are not available yet for this date. Run morning inference or early roster inference.
-      </p>
-    );
-  }
-
+  const [jump,setJump]=useState(null);
+  useEffect(()=>{
+    if(!jump || loading || String(activeGameId)!==String(jump.game))return;
+    const target=document.getElementById(jump.id);
+    if(target){target.focus({preventScroll:true});target.scrollIntoView({block:"center"})}
+  },[jump,activeGameId,loading]);
+  const results=query.trim()?games.flatMap(game=>{
+    const lineup=prepareGameBatterLineups(batters,game.game_id).all;
+    const staff=pitchers.filter(p=>String(p.game_id)===String(game.game_id));
+    return [...staff,...lineup].filter(p=>playerMatches(p.pitcher_name||p.batter_name,query))
+      .map(p=>({game,p}));
+  }):[];
+  const chooseGame=id=>{setJump(null);onSelectGame(id);setExpandedBatterId(null);setQuery("")};
   return (
-    <div style={pageShellStyle(1200, { top: 12, bottom: 32, horizontal: isMobile ? -12 : 0 })}>
+    <div className="pl-page">
+      <div className="hc-title"><h1>Players</h1><span>{games.length} {games.length===1?"game":"games"}</span></div>
+      <div className="pl-tools"><div>{["Game matchups","Batter rankings","Pitcher rankings"].map(m=>
+        <button key={m} aria-pressed={mode===m} onClick={()=>{setJump(null);setMode(m)}}>{m}</button>)}</div></div>
+      {mode!=="Game matchups"?<PlayerRankings key={mode} games={games} batters={batters} pitchers={pitchers}
+        pitching={mode==="Pitcher rankings"} onMatchup={({game,player:p})=>{
+          chooseGame(game.game_id);
+          setView("All"); setMode("Game matchups");
+          if(p.batter_name)setExpandedBatterId(p.game_id+"-"+p.batter_id);
+          setJump({game:game.game_id,id:p.pitcher_name?"pl-p-"+game.game_id+"-"+p.pitcher_name:"pl-b-"+game.game_id+"-"+p.batter_id});
+        }}/> : <>
+      <div className="pl-tools pl-sub">
+        <div>{["All","Pitchers","Batters"].map(v=><button key={v} aria-pressed={view===v} onClick={()=>setView(v)}>{v}</button>)}</div>
+        <input type="search" placeholder="Search all players" aria-label="Search players across games" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==="Escape")setQuery("")}}/>
+      </div>
+      {query.trim() && <div className="pl-results hc-panel">
+        {!results.length && <p>No matching player projections for this date.</p>}
+        {results.map(({game,p},i)=><button key={i} onClick={()=>{
+          chooseGame(game.game_id);
+          setJump({game:game.game_id,id:p.pitcher_name?"pl-p-"+game.game_id+"-"+p.pitcher_name:"pl-b-"+game.game_id+"-"+p.batter_id});
+          setView(p.pitcher_name?"Pitchers":"Batters");
+          if(p.batter_name)setExpandedBatterId(p.game_id+"-"+p.batter_id);
+        }}><strong>{p.pitcher_name||p.batter_name}</strong>
+        <span>{p.pitcher_name?"Pitcher":"Batter"} · {teamAbbr(game.away_team)} @ {teamAbbr(game.home_team)} · {formatFirstPitchET(game.first_pitch_utc)}</span></button>)}
+      </div>}
       <PlayersGameScroller
         games={games}
         live={live}
         selectedGameId={activeGameId}
-        onSelectGame={(id) => { onSelectGame(id); setExpandedBatterId(null); }}
+        onSelectGame={chooseGame}
         scheduleDate={scheduleDate}
       />
 
-      <div style={{ fontSize: 11, fontWeight: 800, color: COL.textMuted, letterSpacing: "0.08em", marginBottom: 10 }}>STARTING PITCHERS</div>
+      <div className="pl-match"><Logo team={awayTeam} size={28}/>{awayTeam} @ {homeTeam}<Logo team={homeTeam} size={28}/></div>
+      {view!=="Batters" && <><h2>Starting pitchers</h2>
       <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", gap: 16, flexWrap: isMobile ? "nowrap" : "wrap", marginBottom: 24 }}>
         <div style={{ flex: isMobile ? "none" : 1, minWidth: 0, width: isMobile ? "100%" : undefined }}>
-          <PitcherPropCard pitcher={homePitcher} teamName={homeTeam} theme={themeHome} oppSpName={awayPitcher?.pitcher_name} liveActuals={homePitcherLive} />
+          <PitcherPropCard gameFinished={gameFinished} key={activeGameId} pitcher={awayPitcher} teamName={awayTeam} oppSpName={homePitcher?.pitcher_name} liveActuals={awayPitcherLive} />
         </div>
         <div style={{ flex: isMobile ? "none" : 1, minWidth: 0, width: isMobile ? "100%" : undefined }}>
-          <PitcherPropCard pitcher={awayPitcher} teamName={awayTeam} theme={themeAway} oppSpName={homePitcher?.pitcher_name} liveActuals={awayPitcherLive} />
+          <PitcherPropCard gameFinished={gameFinished} key={activeGameId} pitcher={homePitcher} teamName={homeTeam} oppSpName={awayPitcher?.pitcher_name} liveActuals={homePitcherLive} />
         </div>
       </div>
 
-      <div style={{ fontSize: 11, fontWeight: 800, color: COL.textMuted, letterSpacing: "0.08em", marginBottom: 10 }}>BATTING LINEUPS</div>
+      </>}
+      {view!=="Pitchers" && <><h2>Batting lineups</h2>
+      <p className="pl-hint">Select a batter for their projections and recent statistics.</p>
       <BatterPropLineupPair
         homeTeam={homeTeam}
         awayTeam={awayTeam}
         homeBatters={homeBatters}
         awayBatters={awayBatters}
-        homePitcherName={awayPitcher?.pitcher_name}
-        awayPitcherName={homePitcher?.pitcher_name}
+        {...starters(activeGame,homePitcher,awayPitcher)}
+                  Logo={Logo}
         themeHome={themeHome}
         themeAway={themeAway}
         expandedBatterId={expandedBatterId}
@@ -10790,10 +5832,11 @@ function PlayersTab({ games, batters, pitchers, loading, selectedGameId, onSelec
         feedAwayBatters={gameFeed?.awayBatters}
         showBoxScore={showBoxScore}
         gameFinished={gameFinished}
-        renderExpanded={(batter, teamTitle) => (
-          <ExpandedBatterCard batter={batter} teamTitle={teamTitle} />
+        renderExpanded={(batter, teamTitle, opponent) => (
+          <ExpandedBatterCard batter={batter} teamTitle={teamTitle} opponent={opponent} />
         )}
-      />
+      /></>}
+      </>}
     </div>
   );
 }
@@ -10805,10 +5848,13 @@ export default function App() {
   const [detailGameId, setDetailGameId] = useState(readHashGameId);
   const [lastUpdated, setLastUpdated] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [board,setBoard]=useState({mode:"Overview",query:"",status:"all",sort:"slate",signals:false});
   const [mainTab, setMainTab] = useState("games");
+  const [chatOpen,setChatOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const isMobile = useIsMobile();
   const [accuracyRefreshKey, setAccuracyRefreshKey] = useState(0);
+  const [playersError,setPlayersError] = useState(false);
   const [playersBatters, setPlayersBatters] = useState([]);
   const [playersPitchers, setPlayersPitchers] = useState([]);
   const [playersLoading, setPlayersLoading] = useState(false);
@@ -10852,44 +5898,58 @@ export default function App() {
   }, [needsBoxscorePoll]);
 
   const enrich = useGameEnrichment(gameIds, seasonYear, boxRefresh, date);
-  const allStandings = useAllTeamStandings(seasonYear, games.length > 0);
+  const allStandings = useAllTeamStandings(seasonYear, date, games.length > 0);
 
+  const [scheduleError,setScheduleError] = useState(false);
+  const gamesRequest = useRef(0);
+  const propsRequest = useRef(0);
   const fetchGames = useCallback((showRefreshing = false) => {
+    const id = ++gamesRequest.current;
+    setScheduleError(false);
     if (showRefreshing) setRefreshing(true);
     fetch(`${API}?date=${date}`)
-      .then(r => r.json())
+      .then(r => { if(!r.ok) throw Error("Schedule unavailable"); return r.json(); })
       .then(d => {
+        if (id !== gamesRequest.current) return;
+        if(!Array.isArray(d.games)) throw Error("Missing games");
         setGames(d.games || []);
         setLastUpdated(new Date());
         setLoading(false);
         setRefreshing(false);
       })
-      .catch(() => { setLoading(false); setRefreshing(false); });
+      .catch(() => { if (id === gamesRequest.current) { setScheduleError(true); setLoading(false); setRefreshing(false); } });
   }, [date]);
 
   const fetchPlayers = useCallback((force = false) => {
-    const cached = playersCache.get(date);
-    if (cached && !force) {
-      if (cached.games?.length) setGames(cached.games);
-      setPlayersBatters(filterBattersForDisplay(cached.batters || []));
-      setPlayersPitchers(cached.pitchers || []);
-      setPlayersLoading(false);
-      return;
-    }
+    const id = ++propsRequest.current;
+    setPlayersError(false);
     setPlayersLoading(true);
     fetchPlayersData(date, { force })
-      .then((d) => {
-        if (d.games?.length) setGames(d.games);
-        setPlayersBatters(filterBattersForDisplay(d.batters || []));
-        setPlayersPitchers(d.pitchers || []);
-        setPlayersLoading(false);
+      .then(d => {
+        if (id !== propsRequest.current) return;
+        if (!Array.isArray(d?.batters) && !Array.isArray(d?.pitchers)) throw new Error("Missing player data");
+        setPlayersBatters(filterBattersForDisplay(playerRows(d.batters)));
+        setPlayersPitchers(playerRows(d.pitchers));
         setLastUpdated(new Date());
       })
-      .catch(() => setPlayersLoading(false));
+      .catch(() => {
+        if (id !== propsRequest.current) return;
+        playersCache.delete(date);
+        setPlayersError(true);
+      })
+      .finally(() => { if (id === propsRequest.current) setPlayersLoading(false); });
   }, [date]);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect -- reset loading then async fetch
-  useEffect(() => { setLoading(true); fetchGames(); }, [date, fetchGames]);
+  useEffect(() => {
+    setLoading(true);
+    setGames([]);
+    setPlayersBatters([]);
+    setPlayersPitchers([]);
+    setLastUpdated(null);
+    fetchGames();
+    return () => { gamesRequest.current++; propsRequest.current++; };
+  }, [date, fetchGames]);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { setSelectedPlayerGameId(null); }, [date]);
@@ -10945,10 +6005,10 @@ export default function App() {
 
   useEffect(() => {
     const interval = setInterval(() => {
-      if (isGameHours()) fetchGames(true);
+      if (date === pacificTodayStr() && isGameHours()) fetchGames(true);
     }, REFRESH_INTERVAL);
     return () => clearInterval(interval);
-  }, [fetchGames]);
+  }, [fetchGames, date]);
 
   const detailGame = useMemo(
     () => sortedGames.find((x) => String(x.game_id) === String(detailGameId)),
@@ -10961,9 +6021,11 @@ export default function App() {
     url.hash = `game=${pk}`;
     window.history.pushState({}, "", url);
     setDetailGameId(String(pk));
+    window.scrollTo(0,0);
   }, [date]);
 
   const closeGameDetail = useCallback(() => {
+    window.scrollTo(0,0);
     const url = new URL(window.location.href);
     url.hash = "";
     window.history.pushState({}, "", url);
@@ -10975,10 +6037,6 @@ export default function App() {
     setMainTab(tabId);
     setMenuOpen(false);
   }, [detailGameId, closeGameDetail]);
-
-  const goHome = useCallback(() => {
-    navigateToTab("games");
-  }, [navigateToTab]);
 
   useEffect(() => {
     const onHash = () => setDetailGameId(readHashGameId());
@@ -11085,7 +6143,7 @@ export default function App() {
     setMenuOpen(false);
   }, [detailGameId]);
 
-  const headerDateLabel = new Date().toLocaleDateString("en-US", {
+  const headerDateLabel = new Date(date + "T12:00:00Z").toLocaleDateString("en-US", {
     timeZone: "America/Los_Angeles",
     month: "long",
     day: "numeric",
@@ -11093,230 +6151,37 @@ export default function App() {
   });
 
   return (
-    <div style={{ background: COL.bg, minHeight: "100vh", width: "100%", fontFamily: FONT_BODY, color: COL.text }}>
-      <style>{`
-        * { box-sizing: border-box; }
-        ::-webkit-scrollbar { height: 4px; }
-        ::-webkit-scrollbar-track { background: transparent; }
-        ::-webkit-scrollbar-thumb { background: ${COL.border}; border-radius: 2px; }
-        .hc-nav-tab:hover { color: #F9FAFB !important; }
-        .hc-logo-btn:hover { opacity: 0.88; }
-      `}</style>
-
-      <div
-        style={{
-          position: "sticky",
-          top: 0,
-          zIndex: 200,
-          background: "#111827",
-          borderBottom: `1px solid ${COL.border}`,
-        }}
-      >
-        <div
-          style={{
-            height: 56,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 16,
-            padding: "0 clamp(16px, 3vw, 28px)",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 16, minWidth: 0, flex: 1 }}>
-            <button
-              type="button"
-              className="hc-logo-btn"
-              onClick={goHome}
-              aria-label="The Hot Corner — home"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 10,
-                border: "none",
-                background: "transparent",
-                padding: 0,
-                cursor: "pointer",
-                flexShrink: 0,
-              }}
-            >
-              <img
-                src="/the-hot-corner-mark.svg"
-                alt=""
-                width={32}
-                height={32}
-                style={{ display: "block", borderRadius: 6 }}
-              />
-              <span
-                style={{
-                  fontFamily: FONT_DISPLAY,
-                  fontSize: 22,
-                  letterSpacing: "0.06em",
-                  color: COL.model,
-                  whiteSpace: "nowrap",
-                }}
-              >
-                The Hot Corner
-              </span>
-            </button>
-            {isMobile ? (
-              <button
-                type="button"
-                aria-label={menuOpen ? "Close menu" : "Menu"}
-                onClick={() => setMenuOpen((o) => !o)}
-                style={{
-                  marginLeft: "auto",
-                  display: "inline-flex",
-                  flexDirection: "column",
-                  justifyContent: "center",
-                  alignItems: "center",
-                  gap: menuOpen ? 0 : 5,
-                  width: 40,
-                  height: 40,
-                  border: "none",
-                  background: "transparent",
-                  cursor: "pointer",
-                  padding: 8,
-                  flexShrink: 0,
-                }}
-              >
-                {menuOpen ? (
-                  <span style={{ fontSize: 22, lineHeight: 1, color: CSS_TEXT, fontWeight: 300 }}>×</span>
-                ) : (
-                  <>
-                    <span style={{ width: 20, height: 2, background: CSS_TEXT, borderRadius: 2 }} />
-                    <span style={{ width: 20, height: 2, background: CSS_TEXT, borderRadius: 2 }} />
-                    <span style={{ width: 20, height: 2, background: CSS_TEXT, borderRadius: 2 }} />
-                  </>
-                )}
-              </button>
-            ) : (
-              <>
-                <div style={{ width: 1, height: 24, background: "#374151", flexShrink: 0 }} />
-                <nav style={{ display: "flex", alignItems: "center", gap: 20, minWidth: 0, overflowX: "auto" }}>
-                  {NAV_TABS.map((t) => {
-                    const active = detailGameId ? t.id === "games" : mainTab === t.id;
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        className={active ? undefined : "hc-nav-tab"}
-                        onMouseEnter={() => {
-                          if (t.id === "trends") prefetchTrends();
-                          if (t.id === "edges") prefetchEdges(date);
-                          if (t.id === "players") prefetchPlayers(date);
-                          if (t.id === "standings") prefetchStandings(date);
-                          if (t.id === "transactions") prefetchTransactions(date);
-                        }}
-                        onClick={() => navigateToTab(t.id)}
-                        style={{
-                          fontFamily: "inherit",
-                          fontSize: 14,
-                          fontWeight: 600,
-                          padding: 0,
-                          border: "none",
-                          background: "transparent",
-                          cursor: "pointer",
-                          color: active ? CSS_TEXT : "#9CA3AF",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 6,
-                          whiteSpace: "nowrap",
-                          flexShrink: 0,
-                          transition: "color 0.15s",
-                        }}
-                      >
-                        {t.label}
-                        {active && (
-                          <span
-                            style={{
-                              width: 4,
-                              height: 4,
-                              borderRadius: "50%",
-                              background: COL.model,
-                              flexShrink: 0,
-                            }}
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
-                </nav>
-              </>
-            )}
-          </div>
-          <div
-            style={{
-              fontFamily: FONT_MONO,
-              fontSize: isMobile ? 11 : 13,
-              color: "#6B7280",
-              whiteSpace: "nowrap",
-              flexShrink: 0,
-              marginRight: isMobile ? 4 : 0,
-            }}
-          >
-            {headerDateLabel}
-          </div>
-        </div>
-        {isMobile && menuOpen && (
-          <div style={{ borderTop: `1px solid ${COL.border}`, background: "#111827" }}>
-            {NAV_TABS.map((t) => {
-              const active = detailGameId ? t.id === "games" : mainTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => navigateToTab(t.id)}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    width: "100%",
-                    padding: "16px 20px",
-                    border: "none",
-                    borderBottom: `1px solid ${COL.border}`,
-                    background: active ? "rgba(234,88,0,0.08)" : "transparent",
-                    color: active ? CSS_TEXT : "#9CA3AF",
-                    fontFamily: "inherit",
-                    fontSize: 16,
-                    fontWeight: active ? 800 : 600,
-                    cursor: "pointer",
-                  }}
-                >
-                  {t.label}
-                  {active && <span style={{ width: 6, height: 6, borderRadius: "50%", background: COL.model }} />}
-                </button>
-              );
-            })}
-          </div>
-        )}
-        {(detailGameId || mainTab === "games" || mainTab === "players" || mainTab === "edges") && (
-          <div style={{ maxWidth: detailGameId ? 1160 : 1200, margin: "0 auto", padding: `${PAGE_HEADER_TOP_PADDING}px clamp(16px, 3vw, 28px) 10px` }}>
-            <ScheduleDateStrip
-              date={date}
-              todayStr={today}
-              onPick={applyDate}
-              refreshing={refreshing || (mainTab === "players" && playersLoading)}
-              onManualRefresh={() => (mainTab === "players" ? fetchPlayers(true) : fetchGames(true))}
-              statusLine={
-                lastUpdated
-                  ? `Updated ${formatTime(lastUpdated)}${isGameHours() ? " · auto-refreshing" : ""}`
-                  : null
-              }
-            />
-          </div>
-        )}
-      </div>
-
-      <div style={{
-        maxWidth: detailGameId ? 1160 : 1200,
-        margin: "0 auto",
-        padding: isMobile ? "0 12px calc(96px + env(safe-area-inset-bottom))" : "0 12px 24px",
-      }}>
-
+    <div className="hc-app" style={{ background: COL.bg, minHeight: "100vh", width: "100%", fontFamily: FONT_BODY, color: COL.text }}>
+      <Masthead tabs={NAV_TABS} active={detailGameId ? "games" : mainTab}
+        open={menuOpen} setOpen={v=>{setMenuOpen(v);if(v)setChatOpen(false)}}
+        chatOpen={chatOpen} toggleChat={()=>{setMenuOpen(false);setChatOpen(v=>!v)}}
+        choose={id=>{navigateToTab(id);window.scrollTo(0,0);}}
+        preload={id=>{
+          if(id==="trends") prefetchTrends(date);
+          if(id==="edges") prefetchEdges(date);
+          if(id==="players") prefetchPlayers(date);
+          if(id==="standings") prefetchStandings(date);
+          if(id==="transactions") prefetchTransactions(date);
+        }}/>
+      {(detailGameId || !["accuracy","about"].includes(mainTab)) &&
+        <SlateBar day={date} today={pacificTodayStr()} label={headerDateLabel}
+          pick={d=>{if(d===date)return; if(detailGameId)setMainTab("games");applyDate(d);window.scrollTo(0,0);}}
+          busy={refreshing || (mainTab==="players" && playersLoading)}
+          refresh={detailGameId || mainTab==="games" ? ()=>fetchGames(true)
+            : mainTab==="players" ? ()=>fetchPlayers(true) : null}
+          updated={lastUpdated && (detailGameId || ["games","players"].includes(mainTab)) ? "Fetched "+formatTime(lastUpdated) : null}/>}
+      <main className="hc-width hc-main">
+        {!detailGameId && mainTab==="games" &&
+          <div className="hc-title"><h1>MLB Games</h1>
+          {!loading && !scheduleError && <span>{games.length} {games.length===1?"game":"games"}</span>}</div>}
+        {scheduleError && (detailGameId || ["games","players"].includes(mainTab)) &&
+          <Notice title="Couldn’t refresh the schedule" retry={()=>fetchGames(true)}>
+            {games.length?"Showing previously loaded games.":"Check your connection and try again."}
+          </Notice>}
         {detailGameId && loading && (
           <p style={{ color: COL.textSecondary, fontSize: 14, textAlign: "center", marginTop: "2rem" }}>Loading…</p>
         )}
-        {detailGameId && !loading && !detailGame && (
+        {detailGameId && !loading && !scheduleError && !detailGame && (
           <div style={{ padding: "24px 0 8px", textAlign: "center" }}>
             <p style={{ color: COL.textSecondary, fontSize: 14, marginBottom: 16 }}>No game <code style={{ fontSize: 13 }}>{detailGameId}</code> on {date}. Try another date.</p>
             <button
@@ -11352,15 +6217,14 @@ export default function App() {
           />
         )}
         {!detailGameId && mainTab === "games" && loading && (
-          <p style={{ color: COL.textSecondary, fontSize: 14, textAlign: "center", marginTop: "3rem" }}>Loading games...</p>
+          <Notice title="Loading games…">{headerDateLabel}</Notice>
         )}
-        {!detailGameId && mainTab === "games" && !loading && games.length === 0 && (
-          <p style={{ color: COL.textSecondary, fontSize: 14, textAlign: "center", marginTop: "3rem" }}>
-            No games with predictions for this date yet. Early inference runs overnight; confirmed-lineup updates appear through the morning.
-          </p>
-        )}
+        {!detailGameId && mainTab === "games" && !loading && !scheduleError && games.length === 0 &&
+          <Notice title="No predictions available">
+            {date < pacificTodayStr() ? "There are no archived predictions for this date." : "Try another date or check back after the next update."}
+          </Notice>}
         {!detailGameId && mainTab === "games" && !loading && games.length > 0 && (
-          <GamesTable
+          <GamesTable options={board} setOptions={setBoard}
             sortedGames={sortedGames}
             live={live}
             enrich={enrich}
@@ -11370,7 +6234,9 @@ export default function App() {
           />
         )}
         {!detailGameId && mainTab === "players" && (
-          <PlayersTab
+          <PlayersBoundary key={date} reload={()=>fetchPlayers(true)}>
+          {playersError && <Notice title="Couldn’t load player projections" retry={()=>fetchPlayers(true)}>Some projections may be missing or out of date.</Notice>}
+          <PlayersTab key={date}
             games={sortedGames}
             batters={playersBatters}
             pitchers={playersPitchers}
@@ -11380,12 +6246,13 @@ export default function App() {
             live={live}
             scheduleDate={date}
           />
+          </PlayersBoundary>
         )}
         {!detailGameId && mainTab === "edges" && (
-          <TopEdgesPanel enabled date={date} refreshKey={accuracyRefreshKey} />
+          <TopEdgesPanel games={sortedGames} live={live} key={date} enabled date={date} refreshKey={accuracyRefreshKey} />
         )}
         {!detailGameId && mainTab === "trends" && (
-          <TrendsPanel
+          <TrendsPanel key={date}
             enabled
             refreshKey={accuracyRefreshKey}
             onGoToEdges={() => setMainTab("edges")}
@@ -11395,36 +6262,21 @@ export default function App() {
           />
         )}
         {!detailGameId && mainTab === "standings" && (
-          <StandingsPanel enabled date={date} refreshKey={accuracyRefreshKey} />
+          <StandingsPanel key={date} enabled date={date} refreshKey={accuracyRefreshKey} />
         )}
         {!detailGameId && mainTab === "transactions" && (
-          <TransactionsPanel enabled date={date} refreshKey={accuracyRefreshKey} />
+          <TransactionsPanel key={date} enabled date={date} refreshKey={accuracyRefreshKey} />
         )}
         {!detailGameId && mainTab === "accuracy" && (
           <ModelPerformancePanel enabled refreshKey={accuracyRefreshKey} />
         )}
         {!detailGameId && mainTab === "about" && (
-          <AboutUsPanel />
+          <About navigate={navigateToTab} />
         )}
 
-        <footer style={{
-          marginTop: 32,
-          padding: "20px 0 8px",
-          borderTop: `1px solid ${COL.border}`,
-          textAlign: "center",
-          color: COL.textMuted,
-          fontSize: 13,
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          gap: 8,
-        }}>
-          <span>© 2026 The Hot Corner</span>
-          <AuthorCredit />
-        </footer>
-
-      </div>
-      <AgentChatWidget
+        <footer><span>© 2026 The Hot Corner</span><AuthorCredit /></footer>
+      </main>
+      <AgentChatWidget open={chatOpen} setOpen={setChatOpen}
         context={{
           date,
           game_id: detailGameId ? Number(detailGameId) : undefined,
